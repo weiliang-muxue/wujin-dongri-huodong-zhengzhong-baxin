@@ -50,16 +50,30 @@ public final class VisualLocator {
         List<Match> found=find(image,template,area,threshold,2,soften);return found.size()==1?found.get(0):null;
     }
     public static List<Match> findAdaptive(Mat image,Mat template,Rect area,double threshold,int limit,boolean soften){
-        return findAdaptive(image,template,area,threshold,limit,soften,null);
+        return findAdaptive(image,template,area,threshold,limit,soften,null,null);
     }
-    /** Coarse image-pyramid search followed by local, pixel-width scale refinement. */
     public static List<Match> findAdaptive(Mat image,Mat template,Rect area,double threshold,int limit,boolean soften,Predicate<Match> accepted){
+        return findAdaptive(image,template,area,threshold,limit,soften,accepted,null);
+    }
+    /** Coarse image-pyramid search followed by local, pixel-width scale refinement.
+     *  An initialMatches list may supply the already-computed first pass, so a
+     *  caller that ran the same find() immediately before can skip that scan. */
+    public static List<Match> findAdaptive(Mat image,Mat template,Rect area,double threshold,int limit,boolean soften,Predicate<Match> accepted,List<Match> initialMatches){
         List<Match> result=new ArrayList<>();
         if(image.empty()||template.empty()||limit<1)return result;
         int candidates=accepted==null?limit:Math.max(8,limit*4);
-        for(Match match:find(image,template,area,threshold,candidates,soften)){
-            if(accepted==null||accepted.test(match))result.add(match);
-            if(result.size()==limit)break;
+        if(initialMatches==null){
+            for(Match match:find(image,template,area,threshold,candidates,soften)){
+                if(accepted==null||accepted.test(match))result.add(match);
+                if(result.size()==limit)break;
+            }
+        }else{
+            // find() always performs this check; preserve cancellation timing.
+            RecognitionWorker.checkCancelled();
+            for(Match match:initialMatches){
+                if(accepted==null||accepted.test(match))result.add(match);
+                if(result.size()==limit)break;
+            }
         }
         if(result.size()>=limit)return result;
         int left=Math.max(0,area.x),top=Math.max(0,area.y);
@@ -197,7 +211,10 @@ public final class VisualLocator {
         return width>0&&height>0&&width*height>=.65*Math.min(first.width*first.height,second.width*second.height);
     }
     public static Match uniqueAdaptive(Mat image,Mat template,Rect area,double threshold,boolean soften){
-        List<Match> found=findAdaptive(image,template,area,threshold,2,soften);
+        return uniqueAdaptive(image,template,area,threshold,soften,null);
+    }
+    public static Match uniqueAdaptive(Mat image,Mat template,Rect area,double threshold,boolean soften,List<Match> initialMatches){
+        List<Match> found=findAdaptive(image,template,area,threshold,2,soften,null,initialMatches);
         return found.size()==1?found.get(0):null;
     }
     /** Repeated controls in a single game list share the observed visual scale.

@@ -37,19 +37,24 @@ public final class ReferenceAnchors implements AutoCloseable {
     }
     public LayoutTransform locate(Mat frame){
         List<Anchor> source=new ArrayList<>();List<VisualLocator.Match> observed=new ArrayList<>();
+        List<List<VisualLocator.Match>> firstPass=new ArrayList<>();
         Rect all=new Rect(0,0,frame.cols(),frame.rows());
         // Most frames preserve the reference scale after width normalization.
         // A geometrically consistent set of distinct landmarks already locates
         // that page; only missing/inconsistent sets need the scale pyramid.
         for(Anchor a:anchors){
-            VisualLocator.Match m=VisualLocator.unique(frame,a.patch,all,.89,true);
-            if(m!=null){source.add(a);observed.add(m);}
+            // unique() is find(..., .89, 2, true). Keep the two-result list so
+            // the adaptive fallback can skip that identical full-frame scan.
+            List<VisualLocator.Match> matches=VisualLocator.find(frame,a.patch,all,.89,2,true);
+            firstPass.add(matches);
+            if(matches.size()==1){source.add(a);observed.add(matches.get(0));}
         }
         LayoutTransform exact=consistent(source,observed);
         if(exact!=null)return exact;
         source.clear();observed.clear();
-        for(Anchor a:anchors){
-            VisualLocator.Match m=VisualLocator.uniqueAdaptive(frame,a.patch,all,.89,true);
+        for(int i=0;i<anchors.size();i++){
+            Anchor a=anchors.get(i);
+            VisualLocator.Match m=VisualLocator.uniqueAdaptive(frame,a.patch,all,.89,true,firstPass.get(i));
             if(m!=null){source.add(a);observed.add(m);}
         }
         return consistent(source,observed);
