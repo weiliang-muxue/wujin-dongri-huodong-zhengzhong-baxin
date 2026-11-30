@@ -66,7 +66,7 @@ final class HuntController {
         target=app;
         if(vision==null)try{
             if(!OpenCVLoader.initLocal())throw new IllegalStateException("OpenCV");
-            ocr=new CounterOcr(host.getAssets()::open);vision=new HuntVision(host.getAssets()::open,ocr::text);
+            ocr=new CounterOcr(host.config().assets());vision=new HuntVision(host.config(),ocr::text);
         }catch(Exception e){update("识别组件未就绪，请重新打开助手");return;}
         generation++;overlayRecovery.reset();foregroundGate.reset();if(started)flow.resume(SystemClock.elapsedRealtime());else{flow.start(SystemClock.elapsedRealtime());started=true;}
         update("正在检查地图");tick();

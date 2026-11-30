@@ -79,7 +79,7 @@ public final class MainActivity extends Activity {
             Ui.button(this,advanced,"检查内置测试图片（无需打开游戏）",false,this::checkOcr);
             note(advanced,"此项只识别 APK 内的固定 5/6 图片。它不会读取游戏，结果也不会用于判断是否上车。");
             Ui.button(this,advanced,"重新载入内置布局",false,()->new AlertDialog.Builder(this)
-                .setTitle("重新载入布局").setMessage("会替换入口、地图、出征页和前六个旗帜的参考取样，恢复只识别。已有巨熊样本保留；之后需重新连接游戏。")
+                .setTitle("重新载入布局").setMessage("会替换入口、地图、出征页和内置 6 个旗帜的参考取样；第 7–12 个队伍需按顶部顺序重新框选。恢复只识别，已有巨熊样本保留；之后需重新连接游戏。")
                 .setNegativeButton("取消",null).setPositiveButton("载入",(d,w)->{
                     try{config.importReferenceLayout();render();toast("布局已载入，尚未验证游戏。请点“连接游戏地图”");}
                     catch(Exception e){message("无法载入",e.getMessage());}
@@ -87,7 +87,7 @@ public final class MainActivity extends Activity {
             sampleButton(advanced,"header","集结页标题",0);
             sampleButton(advanced,"deploy","出征按钮",0);
             for(String[] nav:Config.NAV)sampleButton(advanced,nav[0],nav[1],0);
-            for(int i=0;i<6;i++)sampleButton(advanced,"preset","第 "+(i+1)+" 个预设旗帜",i);
+            for(int i=0;i<PresetOrder.COUNT;i++)sampleButton(advanced,"preset","第 "+(i+1)+" 个队伍标签（按从左到右顺序）",i);
             Ui.button(this,advanced,"匹配阈值："+Math.round(config.threshold()*100)+"%",false,()->number("匹配阈值（80–98）","threshold",Math.round(config.threshold()*100),80,98));
             Ui.button(this,advanced,"清除取样，重新连接游戏",false,()->new AlertDialog.Builder(this).setTitle("清除取样")
                 .setMessage("会清除本机已录入的页面、巨熊与预设位置，恢复首次准备。")

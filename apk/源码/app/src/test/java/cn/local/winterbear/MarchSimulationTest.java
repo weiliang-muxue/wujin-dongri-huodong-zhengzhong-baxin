@@ -11,7 +11,7 @@ public class MarchSimulationTest {
         Random random=new Random(seed);MarchFlow flow=MarchFlowTest.flow();flow.dry=dry;
         long now=1000,end=1801000,releaseAt=46000;
         int used=6,screen=0,deployed=0,selected=0,scrolls=0;
-        int[] counts=new int[6];List<Integer> sequence=new ArrayList<>();
+        int[] counts=new int[PresetOrder.COUNT];List<Integer> sequence=new ArrayList<>();
         while(flow.running){
             // The model varies actual capacity, independently of any fixed 324-second timer.
             // Return at ANY page, including between deploy and list: the original recording did this.
@@ -26,10 +26,10 @@ public class MarchSimulationTest {
             switch(action.kind){
                 case NAVIGATE: assertEquals(0,screen);assertTrue(used<6);screen=1;break;
                 case JOIN: assertEquals(1,screen);assertTrue(used<6);assertEquals(900,action.y);screen=2;break;
-                case PRESET: selected=(action.x-100)/100;assertTrue(selected>=0&&selected<6);break;
+                case PRESET: selected=(action.x-100)/100;assertTrue(selected>=0&&selected<PresetOrder.COUNT);break;
                 case DEPLOY:
                     assertTrue("Cannot dispatch when full",used<6);used++;deployed++;counts[selected]++;
-                    assertEquals((deployed-1)%6,selected);sequence.add(selected+1);screen=1;break;
+                    assertEquals((deployed-1)%PresetOrder.COUNT,selected);sequence.add(selected+1);screen=1;break;
                 case BACK:screen=0;break;
                 case SCROLL:scrolls++;break;
                 default:fail(action.kind.toString());

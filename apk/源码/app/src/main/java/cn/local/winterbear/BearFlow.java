@@ -5,7 +5,7 @@ import java.util.List;
 
 /** Shared observation and decision types. Runtime logic lives in MarchFlow. */
 public final class BearFlow {
-    public static final int SLOTS = 6;
+    public static final int SLOTS = PresetOrder.COUNT;
     public enum Kind { WAIT, JOIN, PRESET, DEPLOY, SCROLL, PAUSE, NAVIGATE, BACK }
     public static final class Row {
         public final int order, x, y;

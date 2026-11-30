@@ -6,6 +6,7 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Rect;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -44,6 +45,19 @@ final class Config {
         if(!directory.isDirectory())directory.mkdirs();
     }
     InputStream openAsset(String path)throws IOException{return assets.open(path);}
+    /** Manual preset crops override bundled flag art, so custom-named teams work by position. */
+    FeedbackVision.Assets assets(){
+        return path->{
+            if(path.startsWith("hunt/flag")&&path.endsWith(".png")){
+                try{
+                    int slot=Integer.parseInt(path.substring("hunt/flag".length(),path.length()-4));
+                    File sample=file("preset_marker"+slot);
+                    if(sample.isFile())return new FileInputStream(sample);
+                }catch(Exception ignored){}
+            }
+            return openAsset(path);
+        };
+    }
     static Config referenceProbe(Context context) throws Exception {
         return referenceProbe(context,1080,2400);
     }
@@ -107,7 +121,8 @@ final class Config {
             JSONArray count=layout.getJSONArray("counter");
             if(!counterRect().equals(new Rect(count.getInt(0),count.getInt(1),count.getInt(2),count.getInt(3))))return false;
             JSONArray presets=layout.getJSONArray("presets");
-            for(int i=0;i<SLOTS;i++)if(p.getInt("presetX"+i,0)!=presets.getJSONArray(i).getInt(0)||p.getInt("presetY"+i,0)!=presets.getJSONArray(i).getInt(1))return false;
+            for(int i=0;i<Math.min(presets.length(),SLOTS);i++)
+                if(p.getInt("presetX"+i,0)!=presets.getJSONArray(i).getInt(0)||p.getInt("presetY"+i,0)!=presets.getJSONArray(i).getInt(1))return false;
             java.util.Iterator<String> keys=crops.keys();
             while(keys.hasNext()){
                 String key=keys.next();if(!has(key))continue;
@@ -153,9 +168,14 @@ final class Config {
         JSONArray count=layout.getJSONArray("counter");
         if(fillCounter)e.putInt("countLeft",geometry.x(count.getInt(0))).putInt("countTop",geometry.y(count.getInt(1))).putInt("countRight",geometry.x(count.getInt(2))).putInt("countBottom",geometry.y(count.getInt(3)));
         JSONArray presets=layout.getJSONArray("presets");
-        for(int i=0;i<6;i++){
-            if(replace||p.getInt("presetX"+i,0)<=0||p.getInt("presetY"+i,0)<=0)e.putInt("presetX"+i,geometry.x(presets.getJSONArray(i).getInt(0))).putInt("presetY"+i,geometry.y(presets.getJSONArray(i).getInt(1)));
-            if(replace||!p.contains("enabled"+i))e.putBoolean("enabled"+i,true);
+        for(int i=0;i<SLOTS;i++){
+            if(i<presets.length()){
+                if(replace||p.getInt("presetX"+i,0)<=0||p.getInt("presetY"+i,0)<=0)
+                    e.putInt("presetX"+i,geometry.x(presets.getJSONArray(i).getInt(0))).putInt("presetY"+i,geometry.y(presets.getJSONArray(i).getInt(1)));
+                if(replace||!p.contains("enabled"+i))e.putBoolean("enabled"+i,true);
+            }else if(replace){
+                e.putInt("presetX"+i,0).putInt("presetY"+i,0).putBoolean("enabled"+i,false);
+            }
         }
         e.apply();
     }

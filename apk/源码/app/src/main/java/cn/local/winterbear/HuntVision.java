@@ -24,9 +24,12 @@ final class HuntVision implements AutoCloseable {
     private final Numbers numbers;
     private final FeedbackVision feedback;
     private final HuntGlyphs glyphs;
+    private final Config config;
     private static final Pattern INTEGER=Pattern.compile("^[0-9]{1,5}$");
-    HuntVision(FeedbackVision.Assets assets,Numbers numbers){
-        this.numbers=numbers;feedback=new FeedbackVision(assets);glyphs=new HuntGlyphs(assets);
+    HuntVision(FeedbackVision.Assets assets,Numbers numbers){this(assets,numbers,null);}
+    HuntVision(Config config,Numbers numbers){this(config.assets(),numbers,config);}
+    private HuntVision(FeedbackVision.Assets assets,Numbers numbers,Config config){
+        this.numbers=numbers;this.config=config;feedback=new FeedbackVision(assets);glyphs=new HuntGlyphs(assets);
         String[] names={"back","level_label","map_search","map_city","search","tab_beast","tab_giant","selection","level_minus","level_plus","rally_action","attack_action","rally_title","rally_start","formation","deploy","deploy_button","march","queue_title","queue_idle","queue_field","queue_hide","queue_show","energy_title","energy_label","energy_can","energy_use","energy_close","flag0","flag1","flag2","flag3","flag4","flag5"};
         for(String name:names)try(InputStream in=assets.open(name.equals("deploy_button")?"reference/deploy.png":(name.equals("back")?"reference/":"hunt/")+name+".png")){
             Bitmap b=BitmapFactory.decodeStream(in);Mat rgba=new Mat(),gray=new Mat();
@@ -35,13 +38,30 @@ final class HuntVision implements AutoCloseable {
                 if(name.equals("map_city")||name.equals("map_search")){
                     Mat rgb=new Mat();Imgproc.cvtColor(rgba,rgb,Imgproc.COLOR_RGBA2RGB);mapColors.put(name,rgb);
                 }
-                // The preset's editable name overlaps the bottom of the old sample.
-                // Match only the white flag; names and selected-border colors may vary.
-                if(name.startsWith("flag")){Mat symbol=gray.rowRange(0,15).clone();gray.release();gray=symbol;}
+                // Built-in flag art contains an editable name; match only its
+                // white symbol. Manual tab crops already isolate the named team.
+                if(name.startsWith("flag")){
+                    int slot=Integer.parseInt(name.substring(4));
+                    if(config==null||!config.has("preset_marker"+slot)){
+                        Mat symbol=gray.rowRange(0,15).clone();gray.release();gray=symbol;
+                    }
+                }
                 if(name.equals("back")||name.equals("deploy_button")){Mat half=new Mat();Imgproc.resize(gray,half,new Size(),.5,.5,Imgproc.INTER_AREA);gray.release();gray=half;}
                 templates.put(name,gray);
             }finally{b.recycle();rgba.release();}
         }catch(Exception e){throw new IllegalStateException("狩猎识别素材不完整："+name,e);}
+        // Teams 7-12 have no bundled art; they are identified by the manual
+        // tab crops saved in order from the advanced settings.
+        for(int slot=6;slot<PresetOrder.COUNT;slot++){
+            String name="flag"+slot;
+            templates.put(name,new Mat());
+            if(config==null||!config.has("preset_marker"+slot))continue;
+            try(InputStream in=assets.open("hunt/"+name+".png")){
+                Bitmap b=BitmapFactory.decodeStream(in);Mat rgba=new Mat(),gray=new Mat();
+                try{Utils.bitmapToMat(b,rgba);Imgproc.cvtColor(rgba,gray,Imgproc.COLOR_RGBA2GRAY);templates.put(name,gray);}
+                finally{b.recycle();rgba.release();}
+            }catch(Exception ignored){}
+        }
         for(String key:new String[]{"header"})try(InputStream in=assets.open("reference/"+key+".png")){
             Bitmap b=BitmapFactory.decodeStream(in);Mat rgba=new Mat(),gray=new Mat(),half=new Mat();
             try{Utils.bitmapToMat(b,rgba);Imgproc.cvtColor(rgba,gray,Imgproc.COLOR_RGBA2GRAY);Imgproc.resize(gray,half,new Size(),.5,.5,Imgproc.INTER_AREA);templates.put(key,half);}
@@ -65,25 +85,39 @@ final class HuntVision implements AutoCloseable {
         return hit(image,key,l,t,r,b,.88,true);
     }
     private Point hit(Mat image,String key,int l,int t,int r,int b,double threshold,boolean unique){
-        java.util.List<VisualLocator.Match> matches=VisualLocator.findAdaptive(image,templates.get(key),new org.opencv.core.Rect(l,t,Math.max(0,r-l),Math.max(0,b-t)),threshold,unique?2:1,true);
+        Mat template=templates.get(key);
+        if(template==null||template.empty())return null;
+        java.util.List<VisualLocator.Match> matches=VisualLocator.findAdaptive(image,template,new org.opencv.core.Rect(l,t,Math.max(0,r-l),Math.max(0,b-t)),threshold,unique?2:1,true);
         if(matches.isEmpty()||(unique&&matches.size()!=1))return null;
-        return VisualAnchor.from(matches.get(0),templates.get(key));
+        return VisualAnchor.from(matches.get(0),template);
     }
     private Point near(Mat image,String key,Point anchor,double l,double t,double r,double b,boolean unique){
         org.opencv.core.Rect area=VisualAnchor.near(anchor,l,t,r,b);
         return hit(image,key,area.x,area.y,area.x+area.width,area.y+area.height,.88,unique);
     }
-    private Point formation(Mat gray,int rows){
+    private Point flagNear(Mat gray,Point formation,int slot,double scale){
+        Mat template=templates.get("flag"+slot);
+        if(template==null||template.empty())return null;
+        double x,y;
+        if(config!=null){
+            int px=config.p.getInt("presetX"+slot,0),py=config.p.getInt("presetY"+slot,0);
+            int fx=config.p.getInt("formationX",0),fy=config.p.getInt("formationY",0);
+            if(px>0&&py>0&&fx>0&&fy>0){
+                x=(px-fx)/scale;y=(py-fy)/scale;
+                return near(gray,"flag"+slot,formation,x-22,y-27,x+22,y+27,false);
+            }
+        }
+        x=-42+55.5*slot;y=-104;
+        return near(gray,"flag"+slot,formation,x-22,y-27,x+22,y+27,false);
+    }
+    private Point formation(Mat gray,int rows,double scale){
         // “暂无战争增益” also contains this label. The left label owns the preset
         // row; the right caption cannot be used as its coordinate origin.
         java.util.List<VisualLocator.Match> candidates=VisualLocator.findAdaptive(gray,templates.get("formation"),new org.opencv.core.Rect(0,100,300,Math.max(0,rows*2/3-100)),.88,4,true);
         candidates.sort(java.util.Comparator.comparingDouble(m->m.x));
         for(VisualLocator.Match m:candidates){
             Point anchor=VisualAnchor.from(m,templates.get("formation"));
-            if(PresetHighlight.hasLeadingPair(i->{
-                double x=-42+55.5*i;
-                return near(gray,"flag"+i,anchor,x-22,-131,x+22,-77,false)!=null;
-            }))return anchor;
+            if(PresetHighlight.hasLeadingPair(i->flagNear(gray,anchor,i,scale)!=null))return anchor;
         }
         return null;
     }
@@ -180,16 +214,15 @@ final class HuntVision implements AutoCloseable {
             }
             if(rallyPairs!=1){rallyTitle=null;launch=null;}
             if(rallyTitle!=null&&launch!=null&&launch.y-rallyTitle.y>240*VisualAnchor.scale(rallyTitle)&&launch.y-rallyTitle.y<400*VisualAnchor.scale(rallyTitle)){f.page=Page.RALLY;point(f,Kind.LAUNCH,launch,s);point(f,Kind.BACK,near(gray,"energy_close",rallyTitle,180,-30,250,30,false),s);return f;}
-            Point form=formation(gray,rows),deploy=unique(gray,"deploy",220,rows/2,540,rows);
+            Point form=formation(gray,rows,s),deploy=unique(gray,"deploy",220,rows/2,540,rows);
             // Existing bear button sample includes more context around the text.
             // Use it only on a verified formation page when the smaller glyph
             // sample loses strokes during downsampling; keep the same threshold.
             if(form!=null&&deploy==null)deploy=unique(gray,"deploy_button",220,rows/2,540,rows);
             if(form!=null&&deploy!=null){
                 int flags=0;
-                for(int i=0;i<6;i++){
-                    double x=-42+55.5*i;
-                    Point flag=near(gray,"flag"+i,form,x-22,-131,x+22,-77,false);
+                for(int i=0;i<f.presets.length;i++){
+                    Point flag=flagNear(gray,form,i,s);
                     if(flag!=null){flags++;f.presets[i]=true;f.flags[i]=new int[]{(int)Math.round(flag.x*s),(int)Math.round(flag.y*s)};}
                 }
                 if(flags>=2){

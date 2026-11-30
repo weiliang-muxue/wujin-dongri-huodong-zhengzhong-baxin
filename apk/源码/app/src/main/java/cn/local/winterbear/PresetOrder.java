@@ -1,8 +1,8 @@
 package cn.local.winterbear;
 
-/** The six saved game formations, selected independently of the march limit. */
+/** The saved game formations, selected independently of the march limit. */
 final class PresetOrder {
-    static final int COUNT = 6;
+    static final int COUNT = 12;
     static final int ALL = (1 << COUNT) - 1;
 
     static boolean valid(int selection) {

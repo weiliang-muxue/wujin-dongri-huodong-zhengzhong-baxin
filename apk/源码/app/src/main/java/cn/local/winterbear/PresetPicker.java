@@ -34,11 +34,12 @@ final class PresetPicker extends LinearLayout {
             size.leftMargin = Ui.dp(context, 8);
             button.setLayoutParams(size);
         }
-        for (int row = 0; row < 2; row++) {
+        for (int row = 0; row < (PresetOrder.COUNT + 2) / 3; row++) {
             LinearLayout line = new LinearLayout(context);
             addView(line, new LayoutParams(-1, -2));
             for (int column = 0; column < 3; column++) {
                 int preset = row * 3 + column;
+                if (preset >= PresetOrder.COUNT) break;
                 CheckBox choice = new CheckBox(context);
                 choice.setText("第 " + (preset + 1) + " 个");
                 choice.setContentDescription("使用第 " + (preset + 1) + " 个预设编队");

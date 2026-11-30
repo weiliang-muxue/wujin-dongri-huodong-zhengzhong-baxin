@@ -146,6 +146,7 @@ public final class BearService extends AccessibilityService {
         if(hunt!=null)hunt.pause("选择任务");
         if(bullseye!=null)bullseye.pauseForTaskSelection();
     }
+    Config config(){return config;}
     int bearPresetSelection(){return config.presetSelection();}
     void startBearInGame(int presetSelection){
         if(!PresetOrder.valid(presetSelection))throw new IllegalArgumentException("请至少选择一个有效编队");
@@ -297,7 +298,7 @@ public final class BearService extends AccessibilityService {
             if(x>0&&y>0)areas.add(new Box(x-overlayDp(20),y-overlayDp(16),x+overlayDp(20),y+overlayDp(16)));
         }
         Rect count=config.counterRect();if(count.width()>0)areas.add(new Box(count.left,count.top,count.right,count.bottom));
-        for(int i=0;i<6;i++){int x=config.p.getInt("presetX"+i,0),y=config.p.getInt("presetY"+i,0);if(x>0&&y>0)areas.add(new Box(x-20,y-20,x+20,y+20));}
+        for(int i=0;i<Config.SLOTS;i++){int x=config.p.getInt("presetX"+i,0),y=config.p.getInt("presetY"+i,0);if(x>0&&y>0)areas.add(new Box(x-20,y-20,x+20,y+20));}
         Box clear=FloatingGuard.place(bubbleBounds,new Box(screen.left+inset.left,screen.top+inset.top,screen.right-inset.right,screen.bottom-inset.bottom),areas,overlayDp(8));
         if(clear==null){
             if(bubbleFold!=null&&bubbleFold.collapseAutomatically())return false;

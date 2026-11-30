@@ -4,24 +4,25 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class PresetOrderTest {
-    @Test public void acceptsExactlyTheNonemptySixPresetSelections() {
-        for (int selection = 1; selection <= 63; selection++) assertTrue(PresetOrder.valid(selection));
-        for (int selection : new int[]{0, -1, 64, 65, 127}) assertFalse(PresetOrder.valid(selection));
+    @Test public void acceptsExactlyTheNonemptyPresetSelections() {
+        for (int selection = 1; selection <= PresetOrder.ALL; selection++) assertTrue(PresetOrder.valid(selection));
+        int outside = 1 << PresetOrder.COUNT;
+        for (int selection : new int[]{0, -1, outside, outside + 1, outside * 2 - 1}) assertFalse(PresetOrder.valid(selection));
     }
 
     @Test public void everySelectionCyclesInAscendingOrderFromEveryStart() {
-        for (int selection = 1; selection <= 63; selection++) {
-            for (int start = -6; start <= 12; start++) {
-                int expected = Math.floorMod(start, 6);
-                while ((selection & (1 << expected)) == 0) expected = (expected + 1) % 6;
+        for (int selection = 1; selection <= PresetOrder.ALL; selection++) {
+            for (int start = -PresetOrder.COUNT; start <= PresetOrder.COUNT * 2; start++) {
+                int expected = Math.floorMod(start, PresetOrder.COUNT);
+                while ((selection & (1 << expected)) == 0) expected = (expected + 1) % PresetOrder.COUNT;
                 assertEquals(expected, PresetOrder.next(selection, start));
             }
         }
     }
 
     @Test public void singleSelectionAlwaysUsesThatPreset() {
-        for (int preset = 0; preset < 6; preset++) {
-            for (int start = 0; start <= 6; start++) assertEquals(preset, PresetOrder.next(1 << preset, start));
+        for (int preset = 0; preset < PresetOrder.COUNT; preset++) {
+            for (int start = 0; start <= PresetOrder.COUNT; start++) assertEquals(preset, PresetOrder.next(1 << preset, start));
         }
     }
 

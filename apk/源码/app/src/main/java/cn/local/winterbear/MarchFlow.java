@@ -7,8 +7,8 @@ import static cn.local.winterbear.BearFlow.*;
 final class MarchFlow {
     enum Phase { MAP, ENTER_LIST, FIND, FORMATION, SEND, VERIFY, DISMISS_OVERFLOW, DISMISS_LATE, RETURN_LIST, RETURN_MAP }
     static final long CAPACITY_MAX_AGE=90_000;
-    final int[] presetX=new int[6],presetY=new int[6];
-    final boolean[] enabled=new boolean[6];
+    final int[] presetX=new int[PresetOrder.COUNT],presetY=new int[PresetOrder.COUNT];
+    final boolean[] enabled=new boolean[PresetOrder.COUNT];
     boolean dry=true,running;
     int maxMinutes=30,nextPreset,submitted;
     Phase phase=Phase.MAP;
@@ -33,7 +33,7 @@ final class MarchFlow {
         singleDispatched=singleObserved=false;bearMarch=null;baselineUsed=-1;clearClock();
         deadline=now+Math.max(1,Math.min(30,maxMinutes))*60_000L;
         checkedAt=-1;unknownSince=-1;lastNav=-1;remaining=0;charged=false;attemptedMask=0;retryAt=0;
-        failedRowY=-1;lastJoinY=-1;dialogAttempts=0;avoidRowUntil=0;markerMissingSince=-1;rallyDeadline=-1;resetEvidence();nextPreset=Math.floorMod(nextPreset,6);
+        failedRowY=-1;lastJoinY=-1;dialogAttempts=0;avoidRowUntil=0;markerMissingSince=-1;rallyDeadline=-1;resetEvidence();nextPreset=Math.floorMod(nextPreset,PresetOrder.COUNT);
     }
     void stop(){session=false;running=false;pending=null;checkedAt=-1;remaining=0;resetEvidence();clearClock();singleDispatched=false;}
     boolean canResume(long now){return session&&!expired(now);}
@@ -124,7 +124,7 @@ final class MarchFlow {
     private Decision act(Kind kind,int x,int y,Phase next,String message){pending=kind;afterAction=next;return new Decision(kind,x,y,message);}
     private int choosePreset(){
         int available=0;
-        for(int preset=0;preset<6;preset++){
+        for(int preset=0;preset<enabled.length;preset++){
             if(enabled[preset]&&presetX[preset]>0&&presetY[preset]>0)available|=1<<preset;
         }
         return PresetOrder.next(available&~attemptedMask,nextPreset);
@@ -321,7 +321,7 @@ final class MarchFlow {
         }
         if(phase==Phase.VERIFY){
             if((f.header||f.map)&&!f.deploy){
-                submitted++;nextPreset=(selected+1)%6;attemptedMask|=1<<selected;charged=false;unknownSince=-1;
+                submitted++;nextPreset=(selected+1)%PresetOrder.COUNT;attemptedMask|=1<<selected;charged=false;unknownSince=-1;
                 int presets=0;for(boolean active:enabled)if(active)presets++;
                 singleDispatched=presets==1;singleObserved=false;bearMarch=null;
                 if(f.header&&f.rallyList&&remaining>0&&choosePreset()>=0&&now-checkedAt<CAPACITY_MAX_AGE){phase=Phase.FIND;phaseSince=now;return waitFor("第 "+(selected+1)+" 个预设已提交 · 留在列表继续下一队");}
@@ -329,7 +329,7 @@ final class MarchFlow {
             }
             if(now-phaseSince>7000&&(f.formation||f.deploy)){
                 // Never repeat a deploy click while its outcome is ambiguous.
-                nextPreset=(selected+1)%6;attemptedMask|=1<<selected;returnToList(now);avoidLastRow(now);
+                nextPreset=(selected+1)%PresetOrder.COUNT;attemptedMask|=1<<selected;returnToList(now);avoidLastRow(now);
                 return waitFor("未确认出征结果，保留一次空位占用，返回列表继续");
             }
             return unrecognized(now,"等待出征结果");
@@ -340,7 +340,7 @@ final class MarchFlow {
         Kind kind=pending;pending=null;if(!running||kind==null)return;
         if(!success||expired(now)){stop();return;}
         if(kind==Kind.PRESET)confirmation.tapped(now);
-        if(kind==Kind.DEPLOY){remaining=Math.max(0,remaining-1);charged=true;nextPreset=(selected+1)%6;attemptedMask|=1<<selected;}
+        if(kind==Kind.DEPLOY){remaining=Math.max(0,remaining-1);charged=true;nextPreset=(selected+1)%PresetOrder.COUNT;attemptedMask|=1<<selected;}
         if(phase!=afterAction){phase=afterAction;phaseSince=now;unknownSince=-1;}
         waitUntil=now+(kind==Kind.PRESET?550:700);
     }

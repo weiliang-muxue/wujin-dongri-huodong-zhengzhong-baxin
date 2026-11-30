@@ -165,7 +165,8 @@ public class HuntFlowTest {
         }
     }
     @Test public void invalidSelectionCannotStartAHunt(){
-        for(Mode mode:Mode.values())for(int selection:new int[]{0,-1,64,65}){
+        int outside=1<<PresetOrder.COUNT;
+        for(Mode mode:Mode.values())for(int selection:new int[]{0,-1,outside,outside+1}){
             assertThrows(IllegalArgumentException.class,()->new Options(mode,8,1,0,selection));
         }
     }
@@ -208,7 +209,7 @@ public class HuntFlowTest {
                 click(f,search(mode,f.options.level),Kind.SEARCH);
                 click(f,page(mode==Mode.GIANT?Page.GIANT:Page.BEAST,f.options.level),Kind.TARGET);
                 if(mode==Mode.GIANT)click(f,page(Page.RALLY,-1),Kind.LAUNCH);
-                Action preset=see(f,form());assertEquals(Kind.PRESET,preset.kind);assertEquals(round%6,preset.preset);f.complete(true,now);selectedInGame=preset.preset;
+                Action preset=see(f,form());assertEquals(Kind.PRESET,preset.kind);assertEquals(round%PresetOrder.COUNT,preset.preset);f.complete(true,now);selectedInGame=preset.preset;
                 click(f,form(),Kind.DEPLOY);
                 Frame launched=typedMap(HuntMarches.Type.MEAT,HuntMarches.Type.COAL,HuntMarches.Type.IRON,HuntMarches.Type.WOOD,HuntMarches.Type.RALLY);
                 see(f,launched);assertEquals(round+1,f.submitted);assertEquals(1,f.marches.active());
@@ -285,7 +286,7 @@ public class HuntFlowTest {
             see(f,map(1));assertEquals(1,f.submitted);
         }
     }
-    @Test public void sixPresetsWrapWithConfirmedDispatches(){HuntFlow f=create(Mode.BEAST,6,0);for(int i=0;i<8;i++){toFormation(f);click(f,form(),Kind.DEPLOY);see(f,map(1));assertEquals((i+1)%6,f.nextPreset);}}
+    @Test public void presetsWrapWithConfirmedDispatches(){HuntFlow f=create(Mode.BEAST,6,0);for(int i=0;i<8;i++){toFormation(f);click(f,form(),Kind.DEPLOY);see(f,map(1));assertEquals((i+1)%PresetOrder.COUNT,f.nextPreset);}}
     @Test public void cansDisabledNeverUse(){HuntFlow f=create(Mode.GIANT,1,0);toFormation(f);click(f,form(),Kind.DEPLOY);assertEquals(Kind.STOP,see(f,energy(232,15)).kind);assertEquals(0,f.cansUsed);}
     @Test public void fourCansRequireFourAcknowledgements(){HuntFlow f=create(Mode.GIANT,1,100);toFormation(f);click(f,form(),Kind.DEPLOY);for(int i=0;i<4;i++)click(f,energy(232-i,15+i*10),Kind.USE);click(f,energy(228,55),Kind.CLOSE);assertEquals(4,f.cansUsed);assertEquals(Phase.SEND,f.phase);click(f,form(),Kind.DEPLOY);}
     @Test public void failedEnergyCloseCannotStartAnotherBatch(){HuntFlow f=create(Mode.GIANT,1,100);toFormation(f);click(f,form(),Kind.DEPLOY);for(int i=0;i<4;i++)click(f,energy(232-i,15+i*10),Kind.USE);click(f,energy(228,55),Kind.CLOSE);assertEquals(Kind.WAIT,see(f,energy(228,55)).kind);f.stop();f.resume(now);assertEquals(Kind.WAIT,see(f,energy(228,55)).kind);now+=11000;assertEquals(Kind.STOP,see(f,energy(228,55)).kind);assertEquals(4,f.cansUsed);}

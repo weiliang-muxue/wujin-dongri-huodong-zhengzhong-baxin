@@ -232,7 +232,7 @@ final class Matcher implements AutoCloseable {
         if(phase==MarchFlow.Phase.VERIFY && (f.formation||f.deploy))return f;
         if(f.formation||f.deploy){
             stage="识别预设编队";
-            for(int i=0;i<6;i++){
+            for(int i=0;i<f.savedPreset.length;i++){
                 Hit flag=presetNear(i,formation);
                 f.savedPreset[i]=flag!=null;
                 if(flag!=null){f.presetX[i]=flag.x;f.presetY[i]=flag.y;}
