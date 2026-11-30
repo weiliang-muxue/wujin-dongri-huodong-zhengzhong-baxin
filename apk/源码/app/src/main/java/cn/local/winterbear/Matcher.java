@@ -168,7 +168,8 @@ final class Matcher implements AutoCloseable {
             }
         }
         f.map=panel!=null;
-        if(config.activeRally()&&phase==MarchFlow.Phase.RALLY_TARGET){
+        // Parallel mode needs the target while the follow loop still owns MAP.
+        if(config.activeRally()&&(f.map||phase==MarchFlow.Phase.RALLY_TARGET)){
             Rect coord=config.rallyCoordRect();
             if(coord.width()>=12)f.rallyTargetText=counter.text(currentBitmap,coord);
             if(config.has("rally_target_marker")){

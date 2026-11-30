@@ -51,6 +51,12 @@ final class TaskChooser {
         Switch rally=new Switch(host);
         rally.setText("主动向指定坐标发起集结");rally.setTextColor(Ui.TEXT);
         rally.setMinHeight(Ui.dp(host,48));rally.setChecked(host.config().activeRally());form.addView(rally);
+        Switch parallel=new Switch(host);
+        parallel.setText("同时继续跟车加入其他集结（主动队伍从跟车中排除）");parallel.setTextColor(Ui.TEXT);
+        parallel.setMinHeight(Ui.dp(host,48));parallel.setChecked(host.config().rallyParallel());
+        parallel.setEnabled(rally.isChecked());
+        rally.setOnCheckedChangeListener((view,on)->parallel.setEnabled(on));
+        form.addView(parallel);
         EditText targetX=number(host,form,"目标 X 坐标",host.config().rallyTargetX());
         EditText targetY=number(host,form,"目标 Y 坐标",host.config().rallyTargetY());
         EditText team=number(host,form,"使用第几个队伍（1–"+PresetOrder.COUNT+"）",host.config().rallyTeam());
@@ -59,12 +65,14 @@ final class TaskChooser {
             if(!presets.validateSelection())return;
             Integer x=null,y=null,t=null;
             boolean active=rally.isChecked();
+            boolean both=active&&parallel.isChecked();
             if(active){
                 x=read(targetX,0,9999);y=read(targetY,0,9999);t=read(team,1,PresetOrder.COUNT);
                 if(x==null||y==null||t==null)return;
+                if(both&&Integer.bitCount(presets.selection())<2){message("并行模式需要至少两个队伍","主动集结占用一支，其余队伍继续加入集结。");return;}
             }
             dismiss();
-            if(active)host.startBearInGame(presets.selection(),true,x,y,t);
+            if(active)host.startBearInGame(presets.selection(),true,x,y,t,both);
             else host.startBearInGame(presets.selection());
         });
         Ui.button(host,form,"返回",false,this::show);

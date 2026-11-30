@@ -76,11 +76,13 @@ final class Config {
     }
     boolean enabled(int slot) { return p.getBoolean("enabled" + slot, false); }
     boolean activeRally() { return p.getBoolean("activeRally", false); }
+    boolean rallyParallel() { return p.getBoolean("rallyParallel", false); }
     int rallyTargetX() { return p.getInt("rallyTargetX", 582); }
     int rallyTargetY() { return p.getInt("rallyTargetY", 704); }
     int rallyTeam() { return p.getInt("rallyTeam", 1); }
-    void setActiveRally(boolean enabled,int x,int y,int team){
-        p.edit().putBoolean("activeRally",enabled).putInt("rallyTargetX",x).putInt("rallyTargetY",y).putInt("rallyTeam",team).apply();
+    void setActiveRally(boolean enabled,int x,int y,int team,boolean parallel){
+        p.edit().putBoolean("activeRally",enabled).putInt("rallyTargetX",x).putInt("rallyTargetY",y)
+                .putInt("rallyTeam",team).putBoolean("rallyParallel",parallel).apply();
     }
     Rect rallyCoordRect(){return new Rect(p.getInt("rallyCoordLeft",0),p.getInt("rallyCoordTop",0),p.getInt("rallyCoordRight",0),p.getInt("rallyCoordBottom",0));}
     boolean activeRallyReady(){Rect r=rallyCoordRect();boolean coord=r.width()>=12&&r.height()>=12&&r.left>=0&&r.top>=0&&r.right<=width()&&r.bottom<=height();
@@ -230,12 +232,14 @@ final class Config {
             if (!ready(i)) return label(i) + " 还缺预设编队位置";
             count++;
         }
+        if (activeRally() && rallyParallel() && count < 2)
+            return "并行模式至少要选择两个编队：一支主动集结，其余继续跟车";
         return count == 0 ? "请完成并启用至少一个编队" : null;
     }
     void clearCalibration() {
         for (String key : new String[]{"header", "deploy", "bear_row", "join_row","join_reference","bear_reference","bear_label","march_anchor","rally_target_marker","rally_target_button","rally_start"}) file(key).delete();
         for(String[] entry:NAV)file(entry[0]).delete();
-        SharedPreferences.Editor e = p.edit().remove("target").remove("width").remove("height").remove("referenceLayout").remove("manualCalibration").remove("rallySampleReady").remove("countLeft").remove("countRight").remove("countTop").remove("countBottom").remove("mapVerified").remove("lastMapUsed").remove("activeRally").remove("rallyTargetX").remove("rallyTargetY").remove("rallyTeam").remove("rallyCoordLeft").remove("rallyCoordTop").remove("rallyCoordRight").remove("rallyCoordBottom").putInt("nextPreset",0).putBoolean("dry",true);
+        SharedPreferences.Editor e = p.edit().remove("target").remove("width").remove("height").remove("referenceLayout").remove("manualCalibration").remove("rallySampleReady").remove("countLeft").remove("countRight").remove("countTop").remove("countBottom").remove("mapVerified").remove("lastMapUsed").remove("activeRally").remove("rallyParallel").remove("rallyTargetX").remove("rallyTargetY").remove("rallyTeam").remove("rallyCoordLeft").remove("rallyCoordTop").remove("rallyCoordRight").remove("rallyCoordBottom").putInt("nextPreset",0).putBoolean("dry",true);
         for (int i=0; i<SLOTS; i++) {
             file("leader"+i).delete(); file("bear"+i).delete(); file("join"+i).delete();
             file("preset_marker"+i).delete();

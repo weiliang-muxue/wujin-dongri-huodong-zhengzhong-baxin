@@ -148,12 +148,15 @@ public final class BearService extends AccessibilityService {
     }
     Config config(){return config;}
     int bearPresetSelection(){return config.presetSelection();}
-    void startBearInGame(int presetSelection){startBearInGame(presetSelection,false,config.rallyTargetX(),config.rallyTargetY(),config.rallyTeam());}
+    void startBearInGame(int presetSelection){startBearInGame(presetSelection,false,config.rallyTargetX(),config.rallyTargetY(),config.rallyTeam(),false);}
     void startBearInGame(int presetSelection,boolean activeRally,int targetX,int targetY,int team){
+        startBearInGame(presetSelection,activeRally,targetX,targetY,team,false);
+    }
+    void startBearInGame(int presetSelection,boolean activeRally,int targetX,int targetY,int team,boolean parallel){
         if(!PresetOrder.valid(presetSelection))throw new IllegalArgumentException("请至少选择一个有效编队");
         stopAllModes();
         config.setPresetSelection(presetSelection);
-        config.setActiveRally(activeRally,targetX,targetY,team);
+        config.setActiveRally(activeRally,targetX,targetY,team,parallel);
         if(config.mapVerified()){
             String error=config.validate();
             if(error!=null){setStatus(error);return;}
@@ -218,9 +221,12 @@ public final class BearService extends AccessibilityService {
         }
         long now=SystemClock.elapsedRealtime();
         boolean activeRally=config.activeRally();
+        boolean parallel=activeRally&&config.rallyParallel();
         boolean resuming=!activeRally&&flow.canResume(now);
         matcher.recoverToMap(!resuming||activeRally);
-        if(activeRally){
+        if(parallel){
+            flow.startParallel(now,config.rallyTargetX()+","+config.rallyTargetY(),config.rallyTeam());
+        }else if(activeRally){
             flow.stop();flow.start(now);
             flow.startRally(now,config.rallyTargetX()+","+config.rallyTargetY(),config.rallyTeam());
         }else if(resuming)flow.resume(now);else flow.start(now);
@@ -231,7 +237,8 @@ public final class BearService extends AccessibilityService {
         if(moreButton!=null)moreButton.setVisibility(View.GONE);
         int session=generation;
         main.postDelayed(()->{if(session==generation&&flow.running)pause("已达到本次运行时长");},flow.remainingMillis(SystemClock.elapsedRealtime()));
-        setStatus(activeRally?"主动集结 · 目标 "+config.rallyTargetX()+","+config.rallyTargetY()
+        setStatus(parallel?"1 队主动集结 + 其余队伍跟车 · 目标 "+config.rallyTargetX()+","+config.rallyTargetY()
+                :activeRally?"主动集结 · 目标 "+config.rallyTargetX()+","+config.rallyTargetY()
                 :flow.dry?"只识别模式 · 检查行军 x/6":resuming?"继续当前跟车流程":"开始检查实际行军空位");cycle();
     }
     void showBubble() {
