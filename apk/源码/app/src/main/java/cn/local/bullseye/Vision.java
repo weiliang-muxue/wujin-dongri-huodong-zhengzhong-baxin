@@ -59,6 +59,27 @@ public class Vision implements AutoCloseable {
         if(aa!=a)aa.recycle();if(bb!=b)bb.recycle();if(sx<sy*.6)return 0;
         double den=Math.sqrt(Math.max(0,(sxx-sx*sx/1024)*(syy-sy*sy/1024)));return den<1?1-abs/1024/255:(sxy-sx*sy/1024)/den;
     }
+    /** Precomputed 32x32 gray of one reference target. The board never changes during a run. */
+    public static final class TargetReference {
+        final double[] gray=new double[1024];final double sy,syy;
+        public TargetReference(Bitmap patch){
+            Bitmap bb=Bitmap.createScaledBitmap(patch,32,32,true);int[] pb=new int[1024];
+            try{bb.getPixels(pb,0,32,0,0,32,32);}finally{if(bb!=patch)bb.recycle();}
+            double sy=0,syy=0;
+            for(int i=0;i<1024;i++){double y=(Color.red(pb[i])+Color.green(pb[i])+Color.blue(pb[i]))/3.;gray[i]=y;sy+=y;syy+=y*y;}
+            this.sy=sy;this.syy=syy;
+        }
+    }
+    /** Same math as similarity(a,b) but with the fixed side precomputed once. */
+    public static double similarityTo(Bitmap a,TargetReference ref){
+        Bitmap aa=Bitmap.createScaledBitmap(a,32,32,true);int[] pa=new int[1024];
+        try{aa.getPixels(pa,0,32,0,0,32,32);}finally{if(aa!=a)aa.recycle();}
+        double sx=0,sxx=0,sxy=0,abs=0;double[] gray=ref.gray;
+        for(int i=0;i<1024;i++){double x=(Color.red(pa[i])+Color.green(pa[i])+Color.blue(pa[i]))/3.;sx+=x;sxx+=x*x;sxy+=x*gray[i];abs+=Math.abs(x-gray[i]);}
+        double sy=ref.sy,syy=ref.syy;
+        if(sx<sy*.6)return 0;
+        double den=Math.sqrt(Math.max(0,(sxx-sx*sx/1024)*(syy-sy*sy/1024)));return den<1?1-abs/1024/255:(sxy-sx*sy/1024)/den;
+    }
     static class Blob {float x,y,d;int area;Blob(float x,float y,float d,int area){this.x=x;this.y=y;this.d=d;this.area=area;}}
     static List<Blob> blobs(Bitmap original,boolean green){return blobs(original,green?1:0);}
     static List<Blob> blobs(Bitmap original,int color){

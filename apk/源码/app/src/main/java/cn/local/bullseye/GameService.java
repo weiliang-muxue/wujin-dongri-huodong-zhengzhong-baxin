@@ -32,6 +32,7 @@ public class GameService extends ContextWrapper {
     final Handler main=new Handler(Looper.getMainLooper());final ExecutorService worker=Executors.newSingleThreadExecutor();final Object tapLock=new Object();
     final Runnable tickTask=this::tick;
     Config config,referenceConfig;LiveLayout liveLayout;Vision vision;Bitmap home,board;WindowManager wm;LinearLayout floating;TextView status;Button pauseButton;
+    Vision.TargetReference[] targetReferences;
     int remaining,rounds,pending=-1,retries=0,failures=0;boolean starting=false,inRound=false;long lastAction=0,lastKnown=0;Set<Integer> visited=new HashSet<>();
     boolean allowInitialBoard=true;final TicketPolicy tickets=new TicketPolicy();
     int exitSeen=0,exitAttempts=0;
@@ -47,6 +48,13 @@ public class GameService extends ContextWrapper {
     public void onDestroy(){stopRun("服务已关闭");instance=null;worker.execute(()->{if(liveLayout!=null){liveLayout.close();liveLayout=null;}if(vision!=null)vision.close();});worker.shutdown();}
     int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
     public void begin(Config c){if(running||busy){Toast.makeText(this,"上次运行尚未结束，请稍后再开始",Toast.LENGTH_LONG).show();return;}host.activateBullseye();generation++;targetPackage="";config=c;referenceConfig=c;if(liveLayout!=null){liveLayout.close();liveLayout=null;}if(home!=null)home.recycle();if(board!=null)board.recycle();home=BitmapFactory.decodeFile(new File(getFilesDir(),"home.png").toString());board=BitmapFactory.decodeFile(new File(getFilesDir(),"board.png").toString());if(!c.matchesReferences(home,board)){if(home!=null)home.recycle();if(board!=null)board.recycle();home=null;board=null;Toast.makeText(this,"参考截图与保存的设置不一致，请重新保存两张截图",Toast.LENGTH_LONG).show();return;}
+        // The reference board is fixed for the whole run. Precompute each target's
+        // 32x32 gray once instead of cropping + scaling all 12 patches every frame.
+        targetReferences=new Vision.TargetReference[c.targets.size()];
+        for(int i=0;i<targetReferences.length;i++){
+            Bitmap patch=Vision.patch(board,c.targets.get(i),.018f);
+            try{targetReferences[i]=new Vision.TargetReference(patch);}finally{patch.recycle();}
+        }
         float[] xs=new float[c.targets.size()],ys=new float[c.targets.size()];
         for(int i=0;i<xs.length;i++){xs[i]=c.targets.get(i).x;ys[i]=c.targets.get(i).y;}
         Rect screen=wm.getCurrentWindowMetrics().getBounds();
@@ -154,7 +162,7 @@ public class GameService extends ContextWrapper {
             begin(saved);return running?null:"靶心截图未能读取，请在助手中重新保存截图。";
         }catch(Exception error){return "靶心设置读取失败，请在助手中重新保存截图。";}
     }
-    public void stopRun(String message){boolean wasRunning;synchronized(tapLock){wasRunning=running;generation++;running=false;paused=false;dragging=false;floatingBounds=null;overlayRevision++;cancelCaptureWait();gestureId++;gestureInFlight=false;}main.removeCallbacksAndMessages(null);if(!captureInFlight)busy=false;if(floating!=null){try{wm.removeView(floating);}catch(Exception ignored){}floating=null;status=null;pauseButton=null;}getSharedPreferences("progress",0).edit().putInt("remaining",remaining).putInt("rounds",rounds).putString("state",message).apply();if(wasRunning)Toast.makeText(this,message+"，剩余 "+remaining+" 张",Toast.LENGTH_LONG).show();}
+    public void stopRun(String message){boolean wasRunning;synchronized(tapLock){wasRunning=running;generation++;running=false;paused=false;dragging=false;floatingBounds=null;targetReferences=null;overlayRevision++;cancelCaptureWait();gestureId++;gestureInFlight=false;}main.removeCallbacksAndMessages(null);if(!captureInFlight)busy=false;if(floating!=null){try{wm.removeView(floating);}catch(Exception ignored){}floating=null;status=null;pauseButton=null;}getSharedPreferences("progress",0).edit().putInt("remaining",remaining).putInt("rounds",rounds).putString("state",message).apply();if(wasRunning)Toast.makeText(this,message+"，剩余 "+remaining+" 张",Toast.LENGTH_LONG).show();}
     long beginCapture(){
         synchronized(tapLock){busy=true;captureInFlight=true;waitingForCapture=true;return ++captureId;}
     }
@@ -241,6 +249,13 @@ public class GameService extends ContextWrapper {
         Bitmap a=Vision.patch(frame,actual,radiusX,radiusY),b=Vision.patch(ref,original,radius);
         try{return Vision.similarity(a,b);}finally{a.recycle();b.recycle();}
     }
+    /** Reuses the board target's precomputed 32x32 gray; only the live patch is scaled per frame. */
+    double match(Bitmap frame,PointF actual,Vision.TargetReference reference,float radius,double layoutScale){
+        float radiusX=(float)(radius*layoutScale);
+        float radiusY=radiusX*(float)board.getHeight()/board.getWidth()*frame.getWidth()/frame.getHeight();
+        Bitmap a=Vision.patch(frame,actual,radiusX,radiusY);
+        try{return Vision.similarityTo(a,reference);}finally{a.recycle();}
+    }
     boolean protectLayout(Config c){
         float[] xs=new float[c.targets.size()],ys=new float[c.targets.size()];
         for(int i=0;i<xs.length;i++){xs[i]=c.targets.get(i).x;ys[i]=c.targets.get(i).y;}
@@ -289,7 +304,7 @@ public class GameService extends ContextWrapper {
             if(starting&&++retries>3){retries=0;pause("开始按钮没有响应，请检查游戏");return;}
             if(tap(config.start)){starting=true;tickets.started();update("按游戏当前倍率开始，回首页后更新余券");}return;
         }
-        List<Integer> available=new ArrayList<>();for(int i=0;i<config.targets.size();i++)if(match(frame,board,config.targets.get(i),referenceConfig.targets.get(i),.018f,layout.scale)>.72)available.add(i);
+        List<Integer> available=new ArrayList<>();for(int i=0;i<config.targets.size();i++)if(match(frame,config.targets.get(i),targetReferences[i],.018f,layout.scale)>.72)available.add(i);
         if(!available.isEmpty()){
             lastKnown=SystemClock.uptimeMillis();if(starting){starting=false;inRound=true;retries=0;}
             if(!inRound){if(allowInitialBoard&&available.size()==12){inRound=true;allowInitialBoard=false;update("继续已开启的一轮，结束后读取券数");}else{pause("请回到首页或完整的 12 靶子页再运行");return;}}
