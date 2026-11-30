@@ -75,7 +75,7 @@ final class HuntGlyphs implements AutoCloseable {
             for(int i=0;i<count;i++){
                 MarchRowVision.Marker m=markers.get(i);
                 if(m.y-last<(i==0?28:35)||m.y-last>65)return null;
-                result[i]=new HuntMarches.Row(icon(image,scale,m.y,dx),timer(image,scale,m.y,dx),m.type);last=m.y;
+                result[i]=new HuntMarches.Row(icon(image,scale,m.y,dx),anchoredTimer(image,scale,m.y,dx),m.type);last=m.y;
             }
             return result;
         }
@@ -127,7 +127,7 @@ final class HuntGlyphs implements AutoCloseable {
             for(int i=0;i<count;i++){
                 int center=grid[i]==null?first+i*pitch:grid[i].y;
                 int seconds;
-                if(grid[i]!=null)seconds=timer(image,scale,center,dx);
+                if(grid[i]!=null)seconds=anchoredTimer(image,scale,center,dx);
                 else{
                     // Rasterization can move a timer stroke by a couple of pixels.
                     // Require two independently cropped readings to agree; a blank,
@@ -166,6 +166,20 @@ final class HuntGlyphs implements AutoCloseable {
             if(valid){if(accepted!=null)return null;accepted=rows;}
         }
         return accepted;
+    }
+    private int anchoredTimer(Bitmap image,double scale,int center,int dx){
+        int value=timer(image,scale,center,dx);
+        if(value>=0)return value;
+        // Alternate row artwork shifts the icon center relative to the timer.
+        // Probe within this row in normalized coordinates and require agreement.
+        int matches=0;
+        for(int delta:new int[]{-2,2,-4,4}){
+            int candidate=timer(image,scale,center+delta,dx);
+            if(candidate<0)continue;
+            if(value>=0 && value!=candidate)return -1;
+            value=candidate;matches++;
+        }
+        return matches>=2?value:-1;
     }
     private int timer(Bitmap image,double scale,int center,int dx){
         Bitmap strip=region(image,scale,55+dx,center+1,145+dx,center+20,180,38);

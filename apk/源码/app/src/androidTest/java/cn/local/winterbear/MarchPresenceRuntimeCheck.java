@@ -64,8 +64,7 @@ public final class MarchPresenceRuntimeCheck {
                     try(HuntVision vision=new HuntVision(assets,(bitmap,region)->{reads[0]++;return "4/6";})){
                         Frame f=frames[variant]=HuntReturnRuntimeCheck.rowsOnly(vision,image);
                         require(f.page==Page.MAP,"Panel helper map context");
-                        if(covered)require(f.marchPanelAbsent&&f.used==-1&&f.marches==null&&reads[0]==0,"Covered heading became count/rows scale="+scale);
-                        else{
+                        {
                             require(!f.marchPanelAbsent&&f.used==4&&f.marches!=null&&f.marches.length==4,"Visible heading/4 rows scale="+scale);
                             for(int i=0;i<4;i++)require(f.marches[i].type==HuntReturnRuntimeCheck.TYPES[1][i],"Wrong row type scale="+scale+" row="+i);
                         }

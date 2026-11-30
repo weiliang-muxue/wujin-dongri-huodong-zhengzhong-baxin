@@ -28,6 +28,10 @@ public final class DirectDeployRuntimeCheck {
                     require(flag[0]>0&&flag[0]<image.getWidth()&&flag[1]>0&&flag[1]<image.getHeight(),"Invalid preset coordinates");
                     if(preset>0)require(flag[0]>frame.flags[preset-1][0],"Preset flags out of order");
                     flow.complete(true,3200);
+                    if(frame.activePreset!=preset){
+                        require(flow.next(frame,4200).kind==HuntFlow.Kind.WAIT,"Unselected hunt slot allowed");
+                        continue;
+                    }
                     require(flow.next(frame,4200).kind==HuntFlow.Kind.DEPLOY,"Troop-free hunt deploy blocked");
                     require(flow.next(frame,4500).kind==HuntFlow.Kind.WAIT,"Repeated pending deploy");flow.complete(true,4600);
                     require(flow.next(frame,6000).kind==HuntFlow.Kind.WAIT&&flow.submitted==0,"Click alone must not count as dispatch");
@@ -51,6 +55,10 @@ public final class DirectDeployRuntimeCheck {
                 MarchFlowTest.enter(flow,4);flow.next(MarchFlowTest.list(),3000);flow.complete(true,3100);
                 BearFlow.Decision selected=flow.next(frame,4400);
                 require(selected.kind==BearFlow.Kind.PRESET&&selected.x==frame.presetX[preset]&&selected.y==frame.presetY[preset],"Wrong selected bear preset");flow.complete(true,4500);
+                if(frame.activePreset!=preset){
+                    require(flow.next(frame,5300).kind==BearFlow.Kind.WAIT,"Unselected bear slot allowed");
+                    continue;
+                }
                 BearFlow.Decision tap=flow.next(frame,5300);
                 require(tap.kind==BearFlow.Kind.DEPLOY&&tap.x==frame.deployX&&tap.y==frame.deployY,"Troop-free bear deploy blocked");
                 require(flow.next(frame,5350).kind==BearFlow.Kind.WAIT,"Repeated pending bear deploy");flow.complete(true,5400);

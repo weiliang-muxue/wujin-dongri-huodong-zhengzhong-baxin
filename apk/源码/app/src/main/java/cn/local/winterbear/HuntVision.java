@@ -27,7 +27,7 @@ final class HuntVision implements AutoCloseable {
     private static final Pattern INTEGER=Pattern.compile("^[0-9]{1,5}$");
     HuntVision(FeedbackVision.Assets assets,Numbers numbers){
         this.numbers=numbers;feedback=new FeedbackVision(assets);glyphs=new HuntGlyphs(assets);
-        String[] names={"back","level_label","map_search","map_city","search","tab_beast","tab_giant","selection","level_minus","level_plus","rally_action","attack_action","rally_title","rally_start","formation","deploy","deploy_button","march","energy_title","energy_label","energy_can","energy_use","energy_close","flag0","flag1","flag2","flag3","flag4","flag5"};
+        String[] names={"back","level_label","map_search","map_city","search","tab_beast","tab_giant","selection","level_minus","level_plus","rally_action","attack_action","rally_title","rally_start","formation","deploy","deploy_button","march","queue_title","queue_idle","queue_field","queue_hide","queue_show","energy_title","energy_label","energy_can","energy_use","energy_close","flag0","flag1","flag2","flag3","flag4","flag5"};
         for(String name:names)try(InputStream in=assets.open(name.equals("deploy_button")?"reference/deploy.png":(name.equals("back")?"reference/":"hunt/")+name+".png")){
             Bitmap b=BitmapFactory.decodeStream(in);Mat rgba=new Mat(),gray=new Mat();
             try{
@@ -80,9 +80,10 @@ final class HuntVision implements AutoCloseable {
         candidates.sort(java.util.Comparator.comparingDouble(m->m.x));
         for(VisualLocator.Match m:candidates){
             Point anchor=VisualAnchor.from(m,templates.get("formation"));
-            Point first=near(gray,"flag0",anchor,-65,-131,-20,-77,false);
-            Point second=near(gray,"flag1",anchor,-8,-131,36,-77,false);
-            if(first!=null&&second!=null)return anchor;
+            if(PresetHighlight.hasLeadingPair(i->{
+                double x=-42+55.5*i;
+                return near(gray,"flag"+i,anchor,x-22,-131,x+22,-77,false)!=null;
+            }))return anchor;
         }
         return null;
     }
@@ -104,16 +105,24 @@ final class HuntVision implements AutoCloseable {
         }
         return total==12&&orange>=9;
     }
-    Frame navigation(Bitmap image){return observe(image,Mode.GIANT,true);}
-    boolean mapVisible(Bitmap image){
-        if(!ReferenceLayout.supported(image.getWidth(),image.getHeight()))return false;
+    Frame navigation(Bitmap image){return observe(image,Mode.GIANT,true,false);}
+    MarchPanel mapPanel(Bitmap image){
+        if(!ReferenceLayout.supported(image.getWidth(),image.getHeight()))return null;
         int rows=(int)Math.round(image.getHeight()*540.0/image.getWidth());
         Mat rgba=new Mat(),small=new Mat(),gray=new Mat();
-        try{Utils.bitmapToMat(image,rgba);Imgproc.resize(rgba,small,new Size(540,rows),0,0,Imgproc.INTER_AREA);Imgproc.cvtColor(small,gray,Imgproc.COLOR_RGBA2GRAY);return clearMapEntry(gray,small,rows)!=null;}
+        try{Utils.bitmapToMat(image,rgba);Imgproc.resize(rgba,small,new Size(540,rows),0,0,Imgproc.INTER_AREA);Imgproc.cvtColor(small,gray,Imgproc.COLOR_RGBA2GRAY);
+            FieldMap map=fieldMap(gray,small,rows,true);
+            return map==null?null:map.panel;}
         finally{rgba.release();small.release();gray.release();}
     }
-    Frame observe(Bitmap image,Mode mode){return observe(image,mode,false);}
-    private Frame observe(Bitmap image,Mode mode,boolean navigation){
+    /** Reuses the frame's already-normalized 540-wide maps; no second bitmap decode. */
+    MarchPanel mapPanel(Mat small,Mat gray,int rows){
+        FieldMap map=fieldMap(gray,small,rows,true);
+        return map==null?null:map.panel;
+    }
+    Frame observe(Bitmap image,Mode mode){return observe(image,mode,false,false);}
+    Frame verifyDispatch(Bitmap image,Mode mode){return observe(image,mode,false,true);}
+    private Frame observe(Bitmap image,Mode mode,boolean navigation,boolean verifying){
         Frame f=new Frame();int w=image.getWidth(),h=image.getHeight();f.width=w;f.height=h;if(!ReferenceLayout.supported(w,h))return f;
         double s=w/540.;int rows=(int)Math.round(h/s),delta=rows-1200;
         Mat rgba=new Mat(),small=new Mat(),gray=new Mat();
@@ -123,9 +132,15 @@ final class HuntVision implements AutoCloseable {
             // before searching every modal/page pyramid. The opaque bottom bar's
             // color rejects dimmed dialog backdrops. The translucent search icon
             // uses shape, since the moving terrain changes its background color.
-            Point mapEntry=clearMapEntry(gray,small,rows);
-            if(mapEntry!=null){
-                f.page=Page.MAP;point(f,Kind.OPEN,mapEntry,s);if(!navigation)observeMarchPanel(image,s,gray,f);return f;
+            FieldMap map=fieldMap(gray,small,rows,!navigation);
+            if(map!=null){
+                f.page=Page.MAP;point(f,Kind.OPEN,map.search,s);
+                if(!navigation){
+                    readMarchPanel(image,s,gray,map.panel,f);
+                    if(verifying && !f.queueDrawer && f.used<0)
+                        point(f,Kind.SHOW_QUEUE,unique(gray,"queue_show",0,rows/4,70,rows*3/4),s);
+                }
+                return f;
             }
             Point back=hit(gray,"back",0,0,150,rows/2);
             if(back!=null&&hit(gray,"header",0,0,420,rows/2)!=null){
@@ -178,6 +193,9 @@ final class HuntVision implements AutoCloseable {
                     if(flag!=null){flags++;f.presets[i]=true;f.flags[i]=new int[]{(int)Math.round(flag.x*s),(int)Math.round(flag.y*s)};}
                 }
                 if(flags>=2){
+                    PresetHighlight active=PresetHighlight.read(image,f.presets,i->f.flags[i][0],i->f.flags[i][1]);
+                    f.activePreset=active.slot;
+                    if(active.slot>=0){f.presets[active.slot]=true;f.flags[active.slot]=new int[]{active.x,active.y};}
                     f.page=Page.FORMATION;point(f,Kind.DEPLOY,deploy,s);
                     point(f,Kind.BACK,unique(gray,"back",0,0,150,(int)form.y-110),s);
                     int redY=(int)Math.round(deploy.y+27*VisualAnchor.scale(deploy)),redX=(int)Math.round(deploy.x+8*VisualAnchor.scale(deploy));
@@ -275,21 +293,30 @@ final class HuntVision implements AutoCloseable {
             return result;
         }finally{for(MatOfPoint c:contours)c.release();mask.release();hierarchy.release();}
     }
-    private Point clearMapEntry(Mat gray,Mat rgba,int rows){
+    private static final class FieldMap {
+        final Point search;final MarchPanel panel;
+        FieldMap(Point search,MarchPanel panel){this.search=search;this.panel=panel;}
+    }
+    private FieldMap fieldMap(Mat gray,Mat rgba,int rows,boolean needPanel){
         Mat rgb=new Mat();
         try{
             Imgproc.cvtColor(rgba,rgb,Imgproc.COLOR_RGBA2RGB);
             Point city=mapControl(gray,rgb,"map_city",new org.opencv.core.Rect(390,rows*2/3,150,rows-rows*2/3));
+            Point entry;
             if(city==null){
-                // Zoom may crop the far-right city button. An exposed search
-                // icon plus the march heading is independent map evidence;
-                // a search drawer replaces that icon. Colour validation also
-                // rejects the dim map behind a modal.
-                Point entry=mapControl(gray,rgb,"map_search",new org.opencv.core.Rect(0,rows/2,120,rows/2-100));
-                return entry!=null&&hit(gray,"march",0,100,180,rows/2,.88)!=null?entry:null;
+                entry=mapControl(gray,rgb,"map_search",new org.opencv.core.Rect(0,rows/2,120,rows/2-100));
+                if(entry==null || hit(gray,"march",0,100,180,rows/2,.88)==null)return null;
+            }else{
+                entry=unique(gray,"map_search",0,rows/2,120,rows-100);
+                if(entry==null){
+                    // A large open roster can cover search. Its own title and close handle
+                    // plus the undimmed city button identify the map. Close it before search.
+                    MarchPanel drawer=locateMarchPanel(gray,rgba);
+                    return drawer.drawer && drawer.drawerHandle!=null?new FieldMap(null,drawer):null;
+                }
+                if(city.x-entry.x<=300 || city.y-entry.y<=150 || city.y-entry.y>=450)return null;
             }
-            Point entry=unique(gray,"map_search",0,rows/2,120,rows-100);
-            return entry!=null&&city.x-entry.x>300&&city.y-entry.y>150&&city.y-entry.y<450?entry:null;
+            return new FieldMap(entry,needPanel?locateMarchPanel(gray,rgba):null);
         }finally{rgb.release();}
     }
     private Point mapControl(Mat gray,Mat rgb,String name,org.opencv.core.Rect area){
@@ -297,39 +324,90 @@ final class HuntVision implements AutoCloseable {
                 m->VisualLocator.sameColor(rgb,mapColors.get(name),m,25));
         return found.size()==1?VisualAnchor.from(found.get(0),templates.get(name)):null;
     }
-    /** Shared fallback for bear maps; coordinates come from the current heading. */
-    Rect marchCounterRegion(Bitmap image){
-        double scale=image.getWidth()/540.;int rows=(int)Math.round(image.getHeight()/scale);
-        Mat rgba=new Mat(),small=new Mat(),gray=new Mat();
-        try{
-            Utils.bitmapToMat(image,rgba);Imgproc.resize(rgba,small,new Size(540,rows),0,0,Imgproc.INTER_AREA);Imgproc.cvtColor(small,gray,Imgproc.COLOR_RGBA2GRAY);
-            Point march=hit(gray,"march",0,100,180,rows/2,.72);
-            return march==null?null:marchCounterRegion(image,scale,march);
-        }finally{rgba.release();small.release();gray.release();}
+    private MarchPanel locateMarchPanel(Mat gray,Mat rgba){
+        Point heading=hit(gray,"march",0,100,180,gray.rows()/2,.72);
+        MarchPanel drawer=locateDrawer(gray,rgba,heading);
+        if(drawer!=null)return drawer;
+        return heading==null?MarchPanel.fromRows(rgba):new MarchPanel(heading,0);
     }
-    private Rect marchCounterRegion(Bitmap image,double scale,Point march){
-        org.opencv.core.Rect count=VisualAnchor.near(march,94,-16,138,16);
-        return new Rect(Math.max(0,(int)Math.floor(count.x*scale)),Math.max(0,(int)Math.floor(count.y*scale)),Math.min(image.getWidth(),(int)Math.ceil((count.x+count.width)*scale)),Math.min(image.getHeight(),(int)Math.ceil((count.y+count.height)*scale)));
+
+    private MarchPanel locateDrawer(Mat gray,Mat rgba,Point heading){
+        Point tab=MarchPanel.drawerTabBand(rgba);
+        if(tab==null)return null;
+        // Limit title matching to the header above the first row. Each numbered
+        // queue below also contains the title, so a full-screen match is ambiguous.
+        Point title=heading==null?null:near(gray,"queue_title",heading,-80,-35,106,35,true);
+        if(title==null)title=near(gray,"queue_title",tab,-280,8,-85,78,true);
+        if(title==null)return null;
+        Point field=near(gray,"queue_field",title,80,-82,295,-7,true);
+        Point handle=near(gray,"queue_hide",title,180,65,355,280,true);
+        return new MarchPanel(MarchPanel.fieldSelected(rgba,field) && sixIdleRows(gray,title),handle);
     }
-    /** Called after map identification; the list has its own movable header anchor. */
+
+    private boolean sixIdleRows(Mat gray,Point title){
+        Mat label=templates.get("queue_idle");
+        java.util.List<VisualLocator.Match> hits=VisualLocator.findRepeated(gray,label,
+                VisualAnchor.near(title,15,22,190,400),.88,7,true,null);
+        if(hits.size()!=6)return false;
+        hits.sort(java.util.Comparator.comparingDouble(m->m.y));
+        double pitch=(hits.get(5).y-hits.get(0).y)/5.0;
+        double scale=VisualAnchor.scale(title);
+        if(pitch<39*scale || pitch>72*scale)return false;
+        for(int i=1;i<6;i++){
+            if(Math.abs(hits.get(i).x-hits.get(0).x)>pitch*.22 ||
+                    Math.abs(hits.get(i).y-hits.get(i-1).y-pitch)>pitch*.22)return false;
+        }
+        return true;
+    }
+    // Entry for isolated panel replays with a pre-normalized grayscale frame.
     void observeMarchPanel(Bitmap image,double scale,Mat gray,Frame f){
-        Point march=hit(gray,"march",0,100,180,gray.rows()/2,.72);
+        Mat rgba=new Mat(),small=new Mat();
+        try{
+            Utils.bitmapToMat(image,rgba);Imgproc.resize(rgba,small,gray.size(),0,0,Imgproc.INTER_AREA);
+            readMarchPanel(image,scale,gray,locateMarchPanel(gray,small),f);
+        }finally{rgba.release();small.release();}
+    }
+    private void readMarchPanel(Bitmap image,double scale,Mat gray,MarchPanel panel,Frame f){
+        if(panel.drawer){
+            f.queueDrawer=true;
+            point(f,Kind.HIDE_QUEUE,panel.drawerHandle,scale);
+            if(panel.allIdle){f.used=0;f.marches=new HuntMarches.Row[0];}
+            return;
+        }
+        Point march=panel.anchor;
         if(march!=null){
-            double q=VisualAnchor.scale(march);
-            f.used=MarchCount.fromLines(numbers.text(image,marchCounterRegion(image,scale,march)));
-            // Normalize the whole panel coordinate system, not just its title.
-            // Row icons, spacing, timers and ownership hashes then share the
-            // same scale when the UI is zoomed independently of screen width.
-            Mat canonical=gray;
-            try{
-                if(Math.abs(q-1)>.001){canonical=new Mat();Imgproc.resize(gray,canonical,new Size(),1/q,1/q,Imgproc.INTER_AREA);}
-                f.marches=glyphs.marches(image,scale*q,(int)Math.round(march.y/q),f.used,(int)Math.round(march.x/q-52),canonical,numbers);
-            }finally{if(canonical!=gray)canonical.release();}
+            f.used=panel.checkedCount(MarchCount.fromLines(numbers.text(image,panel.counter(image,scale))));
+            f.marches=compactRows(image,scale,gray,march,f.used);
         }
         else{
             // A hidden/missed heading cannot turn an existing team into zero teams.
-            f.marchPanelAbsent=true;
+            f.marchPanelAbsent=panel.absent();
         }
+    }
+    private HuntMarches.Row[] compactRows(Bitmap image,double scale,Mat gray,Point march,int used){
+        double q=VisualAnchor.scale(march);
+        Mat canonical=gray;
+        try{
+            if(Math.abs(q-1)>.001){canonical=new Mat();Imgproc.resize(gray,canonical,new Size(),1/q,1/q,Imgproc.INTER_AREA);}
+            return glyphs.marches(image,scale*q,(int)Math.round(march.y/q),used,(int)Math.round(march.x/q-52),canonical,numbers);
+        }finally{if(canonical!=gray)canonical.release();}
+    }
+    HuntMarches.Row[] queueClocks(Bitmap image,MarchPanel panel,int count){
+        if(panel.anchor==null || count<1 || count>6)return null;
+        double scale=image.getWidth()/540.0;
+        int rows=(int)Math.round(image.getHeight()/scale);
+        Mat rgba=new Mat(),small=new Mat(),gray=new Mat();
+        try{
+            Utils.bitmapToMat(image,rgba);
+            Imgproc.resize(rgba,small,new Size(540,rows),0,0,Imgproc.INTER_AREA);
+            Imgproc.cvtColor(small,gray,Imgproc.COLOR_RGBA2GRAY);
+            return compactRows(image,scale,gray,panel.anchor,count);
+        }finally{rgba.release();small.release();gray.release();}
+    }
+    /** Reuses the frame's already-normalized gray map for march-timer sampling. */
+    HuntMarches.Row[] queueClocks(Bitmap image,Mat gray,MarchPanel panel,int count){
+        if(panel.anchor==null || count<1 || count>6)return null;
+        return compactRows(image,image.getWidth()/540.0,gray,panel.anchor,count);
     }
     public void close(){for(Mat m:templates.values())m.release();for(Mat m:mapColors.values())m.release();feedback.close();glyphs.close();}
 }

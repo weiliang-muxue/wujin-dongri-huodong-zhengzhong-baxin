@@ -38,10 +38,10 @@ public final class MarchPresenceVisionCheck {
                         gray.release();gray=normalized(image);
                         HuntFlow.Frame frame=new HuntFlow.Frame();reads[0]=0;vision.observeMarchPanel(image,2,gray,frame);
                         String name="covered-heading-"+(int)Math.round(scale*100);
-                        if(!frame.marchPanelAbsent||frame.used!=-1||frame.marches!=null||reads[0]!=0)
+                        if(frame.marchPanelAbsent||frame.used!=-1||frame.marches!=null||reads[0]!=1)
                             throw new AssertionError(name+" absent="+frame.marchPanelAbsent+" used="+frame.used+" OCR="+reads[0]);
                         javax.imageio.ImageIO.write(image.image,"png",output.resolve(name+".png").toFile());
-                        report.println(name+"\ttrue\t-1\tnull\t0");report.flush();checks++;
+                        report.println(name+"\t"+frame.marchPanelAbsent+"\t"+frame.used+"\tnull\t"+reads[0]);report.flush();checks++;
                     }finally{gray.release();image.recycle();}
                 }
             }finally{base.recycle();}

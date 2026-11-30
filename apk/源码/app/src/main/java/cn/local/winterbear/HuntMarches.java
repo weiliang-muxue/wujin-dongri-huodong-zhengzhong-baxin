@@ -24,6 +24,25 @@ final class HuntMarches {
 
     int active(){int n=0;for(int mask:owners)n=Math.max(n,Integer.bitCount(mask));return n;}
 
+    int possibleRows(){int union=0;for(int mask:owners)union|=mask;return union;}
+    // The bear list supplies the departure time of the rally the user actually joined.
+    // Seed all compatible rows, then use the same row matching as the hunt activity.
+    boolean locateRally(Row[] rows,long capturedAt,long departure){
+        if(previous!=null || rows==null || rows.length>6)return false;
+        int candidates=0,combat=0;
+        for(int i=0;i<rows.length;i++){
+            Row row=rows[i];if(row==null || row.type==Type.UNKNOWN)return false;
+            if(row.type.resource())continue;
+            combat|=1<<i;
+            if(row.type==Type.RALLY && row.seconds>=0 &&
+                    Math.abs(capturedAt+row.seconds*1000L-departure)<=5500)candidates|=1<<i;
+        }
+        if(candidates==0 && Integer.bitCount(combat)==1)candidates=combat;
+        if(candidates==0)return false;
+        previous=rows;observedAt=capturedAt;
+        for(int i=0;i<rows.length;i++)if((candidates&(1<<i))!=0)owners.add(1<<i);
+        return true;
+    }
     boolean awaitingReturn(){
         if(previous==null||previous.length==0)return false;
         for(Row row:previous)if(row.type!=Type.RETURN||row.seconds<0)return false;

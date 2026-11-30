@@ -151,11 +151,27 @@ public final class VisualLocator {
         Mat adjusted=new Mat();
         try{
             Imgproc.resize(template,adjusted,new Size(width,height),0,0,width<template.cols()?Imgproc.INTER_AREA:Imgproc.INTER_CUBIC);
+            if(!soften){
+                // The score probe and the collection pass used to run two identical
+                // matchTemplate calls over the same ROI. find() returns matches in
+                // descending score order, so a single low-threshold call supplies
+                // both the probe score and every above-threshold match. Bear-hunt
+                // scans refine dozens of scales per frame; halving these calls is
+                // the single largest image-side saving on that path.
+                List<Match> matches=find(image,adjusted,area,0,candidates,false);
+                if(matches.isEmpty())return -1;
+                double score=matches.get(0).confidence;
+                if(score>=threshold)for(Match match:matches){
+                    if(match.confidence<threshold)break;
+                    if(accepted==null||accepted.test(match))merge(result,match,false);
+                }
+                return score;
+            }
             List<Match> peak=find(image,adjusted,area,0,1,false);
             if(peak.isEmpty())return -1;
             double score=peak.get(0).confidence;
-            if(score>=threshold||(soften&&score>=.78)){
-                for(Match match:find(image,adjusted,area,threshold,candidates,soften))
+            if(score>=threshold||score>=.78){
+                for(Match match:find(image,adjusted,area,threshold,candidates,true))
                     if(accepted==null||accepted.test(match))merge(result,match,false);
             }
             return score;

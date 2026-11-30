@@ -61,6 +61,7 @@ public final class BearService extends AccessibilityService {
     private String taskSelectionTarget="";
     private final ArrayDeque<String> log=new ArrayDeque<>();
     private final Runnable tick=this::cycle;
+    private BearFlow.Frame expiredObservation;
     private Config config;
     private WindowManager windows;
     private LinearLayout bubble,picker,controls;
@@ -121,6 +122,7 @@ public final class BearService extends AccessibilityService {
         return ForegroundProbe.read(this);
     }
     void pause(String reason) {
+        expiredObservation=null;
         flow.suspend(SystemClock.elapsedRealtime(),gestureGate.inFlight());
         generation++;captureId++;capturing=false;checkingMap=false;previewCheck.reset();gestureGate.cancel();worker.cancel();main.removeCallbacks(tick);setStatus(reason);
         if(bubble!=null&&picker==null&&!destroyed)bubble.setVisibility(View.VISIBLE);
@@ -491,6 +493,9 @@ public final class BearService extends AccessibilityService {
         if(!prepareAnalysisOverlay()){if(flow.running)main.postDelayed(tick,250);return;}
         final long frameRevision=overlayRevision;
         final int token=generation;final Matcher current=matcher;final long snapshotTime=SystemClock.elapsedRealtime();
+        final MarchFlow.Phase phase=flow.phase;
+        final int clockCount=flow.queueClockCount();
+        final BearFlow.Frame hint=expiredObservation;expiredObservation=null;
         screenshot(bitmap->{
             if(token!=generation||!flow.running){bitmap.recycle();return;}
             if(bitmap.getWidth()!=config.width()||bitmap.getHeight()!=config.height()){
@@ -498,7 +503,7 @@ public final class BearService extends AccessibilityService {
             }
             worker.submit(()->{
                 BearFlow.Frame observed=null;String error=null;
-                try{current.frame(bitmap);observed=current.observe();RecognitionWorker.checkCancelled();}catch(CancellationException e){return;}catch(Exception e){
+                try{current.frame(bitmap);observed=current.observe(phase,hint,clockCount);RecognitionWorker.checkCancelled();}catch(CancellationException e){return;}catch(Exception e){
                     String stage=current==null?"初始化":current.stage();
                     android.util.Log.e("WinterBear",stage+"失败",e);
                     String detail=e.getMessage();
@@ -511,7 +516,6 @@ public final class BearService extends AccessibilityService {
                     publishBubbleBounds();
                     if(!BearOverlayGuard.current(frameRevision,overlayRevision,dragging)){main.postDelayed(tick,250);return;}
                     if(failure!=null){pause("识别异常："+failure);return;}
-                    if(SystemClock.elapsedRealtime()-snapshotTime>4000){pause("识别耗时过长，已暂停以避免使用旧画面点击");return;}
                     if(!interactive()){pause("屏幕关闭，已暂停");return;}
                     if(!gameAvailable())return;
                     if(previewCheck.accept(config.target(),config.width(),config.height(),result.map,result.marchUsed,result.marchHidden,snapshotTime,SystemClock.elapsedRealtime()))config.markMapVerified(config.target(),config.width(),config.height(),result.marchUsed);
@@ -519,13 +523,17 @@ public final class BearService extends AccessibilityService {
                     BearFlow.Decision decision=flow.next(result,SystemClock.elapsedRealtime());setStatus(decision.message);
                     if(config.p.getInt("nextPreset",0)!=flow.nextPreset)config.p.edit().putInt("nextPreset",flow.nextPreset).apply();
                     if(decision.kind==BearFlow.Kind.PAUSE){pause(decision.message);return;}
-                    if(decision.kind==BearFlow.Kind.WAIT){main.postDelayed(tick,800);return;}
-                    gesture(decision,token);
+                    if(decision.kind==BearFlow.Kind.WAIT){
+                        if(!result.queueClockSample && !BearFlow.Frame.fresh(result.ageMillis))expiredObservation=result;
+                        long delay=expiredObservation==null?decision.retryMillis:250;
+                        main.postDelayed(tick,Math.min(delay,flow.remainingMillis(SystemClock.elapsedRealtime())));return;
+                    }
+                    gesture(decision,token,snapshotTime);
                 });
             },bitmap::recycle);
         },false,()->main.postDelayed(tick,250));
     }
-    private void gesture(BearFlow.Decision decision,int token){
+    private void gesture(BearFlow.Decision decision,int token,long capturedAt){
         // Every action is gated again after image recognition to avoid clicking another app.
         if(token!=generation||!flow.running)return;
         if(!activePackage().equals(config.target())){
@@ -546,6 +554,11 @@ public final class BearService extends AccessibilityService {
         }
         if(dragging||!BearOverlayGuard.inputClear(bubbleBounds,x1,y1,x2,y2,overlayDp(8))){deferObstructedGesture();return;}
         GestureDescription description=new GestureDescription.Builder().addStroke(new GestureDescription.StrokeDescription(path,0,duration)).build();
+        long now=SystemClock.elapsedRealtime();
+        if(!BearFlow.Frame.fresh(now-capturedAt)){
+            flow.deferPending();setStatus(flow.waitForFreshFrame(now).message);
+            main.postDelayed(tick,250);return;
+        }
         final long ticket=gestureGate.begin();
         try{
             boolean accepted=dispatchGesture(description,new GestureResultCallback(){

@@ -32,7 +32,10 @@ public final class SearchTransitionCheck {
                         :new Kind[]{Kind.SEARCH,Kind.TARGET,Kind.PRESET,Kind.DEPLOY};
                 for(int i=0;i<images.length;i++){
                     Bitmap image=BitmapFactory.decodeFile(Path.of(args[2],images[i]+".png").toString());
-                    Frame frame=vision.observe(image,mode);image.recycle();Action action=flow.next(frame,now);
+                    Frame frame=vision.observe(image,mode);image.recycle();
+                    // Model the game applying the previous tap. Pixel-level selection is tested in OverlayPresetReplayCheck.
+                    if(actions[i]==Kind.DEPLOY)frame.activePreset=0;
+                    Action action=flow.next(frame,now);
                     require(action.kind==actions[i],mode+" "+images[i]+" page="+frame.page+" action="+action.kind);
                     int[] point=action.kind==Kind.PRESET?frame.flags[action.preset]:frame.points[action.kind.ordinal()];
                     require(frame.contains(point[0],point[1]),"Missing actual click target "+action.kind);

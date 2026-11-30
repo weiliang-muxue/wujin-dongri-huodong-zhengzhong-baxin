@@ -8,7 +8,7 @@ final class CountdownDigits {
     static final int W=24,H=32;
     final List<byte[]>[] samples;
     @SuppressWarnings("unchecked") CountdownDigits(){samples=new List[10];for(int i=0;i<10;i++)samples[i]=new ArrayList<>();}
-    static boolean canJoin(int seconds,long ageMillis){return seconds>=10&&ageMillis>=0&&ageMillis<=4000&&seconds*1000L-ageMillis>=10000;}
+    static boolean canJoin(int seconds,long ageMillis){return seconds>=10&&BearFlow.Frame.fresh(ageMillis)&&seconds*1000L-ageMillis>=10000;}
     static int seconds(int[] d){
         if(d.length!=6)return -1;
         for(int n:d)if(n<0||n>9)return -1;

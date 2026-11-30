@@ -25,11 +25,13 @@ p.add_argument('--counter-fixtures',type=Path,help='Private actual counter crops
 p.add_argument('--loop-fixtures',type=Path,help='Full map pipeline recording fixtures exported by HuntLoopReplayCheck')
 p.add_argument('--search-fixtures',type=Path,help='Private search row variants and independent .properties annotations')
 p.add_argument('--switch-recording',type=Path,help='Private latest rally screenshot with manually inspected 41/55 second timers')
+p.add_argument('--queue-clocks',type=Path,help='Private bear screenshot with three visible march clocks (6/32/76 seconds)')
 p.add_argument('--paging-fixtures',type=Path,help='Private short-countdown recording frames')
 p.add_argument('--restart-fixtures',type=Path,help='Private end/reopen recording frames')
 p.add_argument('--restart-start-index',type=int,choices=range(5),default=0,help='Resume at a size group after a recorded partial run')
 p.add_argument('--opencv-threads',type=int,choices=range(9),default=0,help='OpenCV test process thread count; 0 uses its default')
-p.add_argument('--suite',action='append',choices=['core','session','switch','presets','scale','restart','bullseye','manual-navigation','march-presence','adaptive','huawei','huawei-bear','direct','reported','marches','return','march-timers','counter','loop','search','paging','overlay','hunt','feedback','countdown','compat'],help='Run selected suites; default runs every supplied suite')
+p.add_argument('--queue-drawer',type=Path,help='Private expanded field queue with six idle rows')
+p.add_argument('--suite',action='append',choices=['core','session','switch','presets','scale','restart','bullseye','manual-navigation','march-presence','queue-drawer','queue-clocks','adaptive','huawei','huawei-bear','direct','reported','marches','return','march-timers','counter','loop','search','paging','overlay','hunt','feedback','countdown','compat'],help='Run selected suites; default runs every supplied suite')
 p.add_argument('--adaptive-bear-only',action='store_true')
 p.add_argument('--adaptive-start-index',type=int,choices=range(11),default=0,help='First hunt page, or first of three bear pages with --adaptive-bear-only')
 p.add_argument('--adaptive-end-index',type=int,choices=range(1,12),default=11,help='Exclusive final adaptive page; bear-only default includes all three pages')
@@ -45,10 +47,12 @@ if (not a.suite or any(suite in a.suite for suite in ('feedback','countdown','co
 if (a.reported_fixtures or a.dispatch_fixtures) and not a.hunt_fixtures:p.error('Hunt fixtures are required for reported/dispatch checks')
 if a.suite and 'march-timers' in a.suite and not a.timer_fixtures:p.error('March timer checks require --timer-fixtures')
 if a.suite and 'manual-navigation' in a.suite and not a.manual_navigation_fixtures:p.error('Manual navigation checks require --manual-navigation-fixtures')
+if a.suite and 'queue-drawer' in a.suite and not a.queue_drawer:p.error('Queue drawer checks require --queue-drawer')
 if a.suite and 'march-presence' in a.suite and not a.return_fixtures:p.error('March presence checks require --return-fixtures')
 if a.suite and 'loop' in a.suite and not a.loop_fixtures:p.error('Full map checks require --loop-fixtures')
 if a.suite and 'search' in a.suite and not a.search_fixtures:p.error('Search checks require --search-fixtures')
 if a.suite and 'switch' in a.suite and not a.switch_recording:p.error('Switch checks require --switch-recording')
+if a.suite and 'queue-clocks' in a.suite and not a.queue_clocks:p.error('Queue clock checks require --queue-clocks')
 if a.bullseye_zoom_only and a.bullseye_button_only:p.error('Select either bullseye zoom or button checks')
 if a.adaptive_layouts and not (a.hunt_fixtures and a.huawei_fixtures):p.error('Adaptive layouts require hunt and Huawei fixtures')
 root=Path(__file__).resolve().parents[1];a.output.mkdir(parents=True,exist_ok=True)
@@ -67,7 +71,9 @@ if a.fixtures:
     for name in ['reported-overflow.png','huawei-map.png','xiaomi-list.png','countdown-list.png','too-late.png']+[f'video-{s}.png' for s in (170,250,270,315,358,411,691,718,751,771,780,816,820)]:
         (bundle/'fixtures'/name).write_bytes((a.fixtures/name).read_bytes())
 (bundle/'app.apk').write_bytes(main.read_bytes());(bundle/'tests.apk').write_bytes(tests.read_bytes())
+if a.queue_drawer:(bundle/'fixtures/queue-drawer.jpg').write_bytes(a.queue_drawer.read_bytes())
 if a.switch_recording:(bundle/'fixtures/switch-list.jpg').write_bytes(a.switch_recording.read_bytes())
+if a.queue_clocks:(bundle/'fixtures/queue-clocks.jpg').write_bytes(a.queue_clocks.read_bytes())
 if a.counter_fixtures:
     target=bundle/'counter-fixtures';target.mkdir(exist_ok=True)
     for source in a.counter_fixtures.iterdir():
@@ -116,7 +122,7 @@ def adb(*args,timeout=180):
     r=subprocess.run([a.adb,'-s',a.serial,*args],capture_output=True,text=True,encoding='utf-8',errors='replace',timeout=timeout)
     if r.returncode:raise RuntimeError(r.stdout+r.stderr)
     return r.stdout
-remote='/data/local/tmp/wujin-feedback-210'
+remote='/data/local/tmp/wujin-queue-2120' if a.queue_drawer else '/data/local/tmp/wujin-feedback-210'
 print(adb('shell','mkdir','-p',remote),flush=True)
 print(adb('push',str(bundle)+'/.',remote,timeout=300),flush=True)
 with (a.output/'android-feedback-runtime.txt').open('w',encoding='utf-8') as log:
@@ -150,6 +156,9 @@ with (a.output/'android-feedback-runtime.txt').open('w',encoding='utf-8') as log
         if 'ANDROID HUNT RESTART CONTROLLER PASS: 24' not in restart:raise RuntimeError('Hunt restart state regression missing')
         bullseye=run('BullseyeSessionRuntimeCheck','')
         if 'ANDROID BULLSEYE SESSION PASS: 14' not in bullseye:raise RuntimeError('Bullseye session regression missing')
+    if a.queue_clocks and wanted('queue-clocks'):
+        result=run('TaskSwitchRuntimeCheck',f'queue-clocks {remote}/lib {remote}/assets {remote}/fixtures/queue-clocks.jpg')
+        if 'ANDROID BEAR QUEUE CLOCKS PASS' not in result:raise RuntimeError('Actual bear queue clocks missing')
     if a.switch_recording and wanted('switch'):
         result=run('TaskSwitchRuntimeCheck',f'{remote}/lib {remote}/assets {remote}/fixtures/switch-list.jpg {remote}/switch-config')
         for marker in ('ANDROID SWITCH CANCELLATION PASS','ANDROID LATEST RECORDING PASS','ANDROID SWITCH PIXELS PASS'):
@@ -173,6 +182,9 @@ with (a.output/'android-feedback-runtime.txt').open('w',encoding='utf-8') as log
     if a.manual_navigation_fixtures and wanted('manual-navigation'):
         result=run('ManualNavigationRuntimeCheck',f'{remote}/lib {remote}/fixtures {remote}/assets {remote}/manual-navigation')
         if 'ANDROID MANUAL NAVIGATION PASS: 15 ' not in result:raise RuntimeError('Manual navigation result missing/incomplete')
+    if a.queue_drawer and wanted('queue-drawer'):
+        result=run('QueueDrawerRuntimeCheck',f'{remote}/lib {remote}/assets {remote}/fixtures/queue-drawer.jpg')
+        if 'ANDROID QUEUE DRAWER PASS' not in result:raise RuntimeError('Queue drawer checks incomplete')
     if a.return_fixtures and wanted('march-presence'):
         result=run('MarchPresenceRuntimeCheck',f'{remote}/lib {remote}/fixtures {remote}/assets')
         if 'ANDROID MARCH PRESENCE PASS: 6 ' not in result:raise RuntimeError('March presence result missing/incomplete')

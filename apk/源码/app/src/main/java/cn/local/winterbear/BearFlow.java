@@ -22,8 +22,11 @@ public final class BearFlow {
         public int dialogOkX,dialogOkY;
         public boolean rallyTooLate;
         public int cancelX,cancelY;
+        public boolean queueClockSample;
+        public HuntMarches.Row[] queueRows;
         public long ageMillis;
-        public int marchUsed=-1;
+        static boolean fresh(long age){return age>=0 && age<=4000;}
+        public int marchUsed=-1,activePreset=-1;
         public int shortcutX,shortcutY,allianceX,allianceY,warX,warY,rallyX,rallyY,worldX,worldY,backX,backY;
         public final boolean[] savedPreset=new boolean[SLOTS];
         public final int[] presetX=new int[SLOTS],presetY=new int[SLOTS];
@@ -34,6 +37,10 @@ public final class BearFlow {
         public final Kind kind;
         public final int x,y;
         public final String message;
-        Decision(Kind kind, int x, int y, String message) { this.kind=kind;this.x=x;this.y=y;this.message=message; }
+        final long retryMillis;
+        Decision(Kind kind,int x,int y,String message){this(kind,x,y,message,800);}
+        Decision(Kind kind,int x,int y,String message,long retryMillis){
+            this.kind=kind;this.x=x;this.y=y;this.message=message;this.retryMillis=retryMillis;
+        }
     }
 }

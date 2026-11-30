@@ -180,11 +180,12 @@ public class HuntFlowTest {
     HuntFlow create(Mode m,int cap,int cans){HuntFlow f=new HuntFlow(new Options(m,m==Mode.GIANT?8:30,cap,cans));f.start(now);return f;}
     Frame map(int n){Frame f=new Frame();f.page=Page.MAP;f.used=n;if(n>=0){f.marches=new HuntMarches.Row[n];for(int i=0;i<n;i++)f.marches[i]=new HuntMarches.Row(i*0x9e3779b97f4a7c15L,3600+i*1800-(int)((now+2000)/1000));}return f;}
     static Frame search(Mode m,int n){Frame f=new Frame();f.width=540;f.height=1200;f.page=Page.SEARCH;f.category=m.ordinal();f.level=n;f.point(Kind.CATEGORY,300,950);return f;}
-    static Frame form(){Frame f=new Frame();f.page=Page.FORMATION;java.util.Arrays.fill(f.presets,true);return f;}
+    int selectedInGame;
+    Frame form(){Frame f=new Frame();f.activePreset=selectedInGame;f.page=Page.FORMATION;java.util.Arrays.fill(f.presets,true);return f;}
     static Frame page(Page p,int level){Frame f=new Frame();f.page=p;f.level=level;return f;}
     static Frame energy(int stock,int stamina){Frame f=page(Page.ENERGY,-1);f.stock=stock;f.energy=stamina;return f;}
     Action see(HuntFlow f,Frame frame){now+=2000;return f.next(frame,now);}
-    void click(HuntFlow f,Frame frame,Kind expected){Action a=see(f,frame);assertEquals(expected,a.kind);f.complete(true,now);}
+    void click(HuntFlow f,Frame frame,Kind expected){Action a=see(f,frame);assertEquals(expected,a.kind);f.complete(true,now);if(a.kind==Kind.PRESET)selectedInGame=a.preset;}
     void enter(HuntFlow f,int used){assertEquals(Kind.WAIT,see(f,map(used)).kind);click(f,map(used),Kind.OPEN);}
     void toFormation(HuntFlow f){
         enter(f,0);click(f,search(f.options.mode,f.options.level),Kind.SEARCH);
@@ -207,7 +208,7 @@ public class HuntFlowTest {
                 click(f,search(mode,f.options.level),Kind.SEARCH);
                 click(f,page(mode==Mode.GIANT?Page.GIANT:Page.BEAST,f.options.level),Kind.TARGET);
                 if(mode==Mode.GIANT)click(f,page(Page.RALLY,-1),Kind.LAUNCH);
-                Action preset=see(f,form());assertEquals(Kind.PRESET,preset.kind);assertEquals(round%6,preset.preset);f.complete(true,now);
+                Action preset=see(f,form());assertEquals(Kind.PRESET,preset.kind);assertEquals(round%6,preset.preset);f.complete(true,now);selectedInGame=preset.preset;
                 click(f,form(),Kind.DEPLOY);
                 Frame launched=typedMap(HuntMarches.Type.MEAT,HuntMarches.Type.COAL,HuntMarches.Type.IRON,HuntMarches.Type.WOOD,HuntMarches.Type.RALLY);
                 see(f,launched);assertEquals(round+1,f.submitted);assertEquals(1,f.marches.active());
@@ -248,7 +249,42 @@ public class HuntFlowTest {
     @Test public void failedGestureDoesNotAdvance(){HuntFlow f=create(Mode.BEAST,1,0);see(f,map(0));assertEquals(Kind.OPEN,see(f,map(0)).kind);f.complete(false,now);assertFalse(f.running);assertEquals(0,f.submitted);}
     @Test public void bothModesDeployAfterPresetWithoutTroopData(){for(Mode mode:Mode.values()){HuntFlow f=create(mode,1,0);toFormation(f);Action a=see(f,form());assertEquals(Kind.DEPLOY,a.kind);assertEquals(0,a.preset);assertEquals(0,f.submitted);assertEquals(Kind.WAIT,see(f,form()).kind);}}
     @Test public void errorBeforeDeployIsStillHandledInBothModes(){for(Mode mode:Mode.values()){HuntFlow f=create(mode,1,0);toFormation(f);click(f,page(Page.ERROR,-1),Kind.DISMISS);assertEquals(Phase.RECOVER,f.phase);assertEquals(0,f.submitted);}}
-    @Test public void noDispatchCountWithoutMapIncrease(){HuntFlow f=create(Mode.BEAST,1,0);toFormation(f);click(f,form(),Kind.DEPLOY);for(int i=0;i<5;i++)assertEquals(Kind.WAIT,see(f,map(0)).kind);now+=20000;assertEquals(Kind.STOP,see(f,map(0)).kind);assertEquals(0,f.submitted);assertEquals(0,f.nextPreset);}
+    @Test public void confirmedEmptyAfterDeployRetriesOnceWithoutChargingOrAdvancing(){
+        for(Mode mode:Mode.values()){
+            HuntFlow f=create(mode,1,4);
+            for(int attempt=0;attempt<2;attempt++){
+                toFormation(f);click(f,form(),Kind.DEPLOY);
+                assertEquals(Kind.WAIT,see(f,map(0)).kind);assertEquals(Kind.WAIT,see(f,map(0)).kind);
+                assertEquals(attempt==0?Kind.WAIT:Kind.STOP,see(f,map(0)).kind);
+                assertEquals(0,f.submitted);assertEquals(0,f.cansUsed);assertEquals(0,f.nextPreset);
+                if(attempt==0)assertEquals(Phase.MAP,f.phase);
+            }
+        }
+    }
+    @Test public void verificationRequiresFreshCapturesAndAcceptsLateDispatch(){
+        for(Mode mode:Mode.values()){
+            HuntFlow f=create(mode,1,4);toFormation(f);click(f,form(),Kind.DEPLOY);
+            Frame previousCapture=map(1);previousCapture.age=2000;
+            assertEquals(Kind.WAIT,see(f,previousCapture).kind);assertEquals(0,f.submitted);
+            Frame empty=map(0);see(f,empty);empty.age=2000;see(f,empty);assertEquals(Phase.VERIFY,f.phase);
+            Frame incomplete=map(0);incomplete.marches=null;see(f,incomplete);assertEquals(Phase.VERIFY,f.phase);
+            see(f,map(0));see(f,map(0));assertEquals(Phase.MAP,f.phase);
+            see(f,map(1));assertEquals(Kind.WAIT,see(f,map(1)).kind);assertEquals(1,f.submitted);
+            assertEquals(1,f.marches.active());assertEquals(1,f.nextPreset);assertEquals(0,f.cansUsed);
+        }
+    }
+    @Test public void unreadableDrawerIsClosedAndCannotBecomeAnEmptyHiddenMap(){
+        for(Mode mode:Mode.values()){
+            HuntFlow f=create(mode,1,0);toFormation(f);click(f,form(),Kind.DEPLOY);
+            Frame folded=map(-1);folded.width=540;folded.height=1200;folded.point(Kind.SHOW_QUEUE,9,596);
+            assertEquals(Kind.WAIT,see(f,folded).kind);click(f,folded,Kind.SHOW_QUEUE);
+            Frame partial=map(-1);partial.width=540;partial.height=1200;partial.queueDrawer=true;partial.point(Kind.HIDE_QUEUE,349,595);
+            click(f,partial,Kind.HIDE_QUEUE);folded.marchPanelAbsent=true;
+            for(int i=0;i<6;i++)assertEquals(Kind.WAIT,see(f,folded).kind);
+            assertEquals(Phase.VERIFY,f.phase);assertEquals(0,f.submitted);
+            see(f,map(1));assertEquals(1,f.submitted);
+        }
+    }
     @Test public void sixPresetsWrapWithConfirmedDispatches(){HuntFlow f=create(Mode.BEAST,6,0);for(int i=0;i<8;i++){toFormation(f);click(f,form(),Kind.DEPLOY);see(f,map(1));assertEquals((i+1)%6,f.nextPreset);}}
     @Test public void cansDisabledNeverUse(){HuntFlow f=create(Mode.GIANT,1,0);toFormation(f);click(f,form(),Kind.DEPLOY);assertEquals(Kind.STOP,see(f,energy(232,15)).kind);assertEquals(0,f.cansUsed);}
     @Test public void fourCansRequireFourAcknowledgements(){HuntFlow f=create(Mode.GIANT,1,100);toFormation(f);click(f,form(),Kind.DEPLOY);for(int i=0;i<4;i++)click(f,energy(232-i,15+i*10),Kind.USE);click(f,energy(228,55),Kind.CLOSE);assertEquals(4,f.cansUsed);assertEquals(Phase.SEND,f.phase);click(f,form(),Kind.DEPLOY);}

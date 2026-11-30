@@ -4,6 +4,129 @@ import static org.junit.Assert.*;
 import static cn.local.winterbear.BearFlow.Kind;
 
 public class MarchFlowTest {
+    private static HuntMarches.Row clock(HuntMarches.Type type,int seconds){return new HuntMarches.Row(0,seconds,type);}
+    private static BearFlow.Frame clocks(int used,HuntMarches.Row... rows){
+        BearFlow.Frame frame=map(used);frame.queueClockSample=true;frame.queueRows=rows;return frame;
+    }
+    @Test public void visibleClocksOnlyScheduleANewMapCheck(){
+        MarchFlow flow=flow();flow.next(map(6),1000);flow.next(map(6),1700);
+        assertEquals(6,flow.queueClockCount());
+        HuntMarches.Row food=clock(HuntMarches.Type.MEAT,2);
+        BearFlow.Frame sample=clocks(6,food,food,food,food,clock(HuntMarches.Type.RALLY,93),clock(HuntMarches.Type.RETURN,7));
+        sample.ageMillis=1000;
+        BearFlow.Decision first=flow.next(sample,2800);
+        assertEquals(Kind.WAIT,first.kind);assertTrue(first.message.contains("返回中 00:06"));assertEquals(5400,first.retryMillis);
+        assertEquals(Kind.WAIT,flow.next(map(6),8800).kind);assertEquals(6,flow.queueClockCount());
+        sample=clocks(6,food,food,food,food,food,clock(HuntMarches.Type.RALLY,31));
+        BearFlow.Decision next=flow.next(sample,9100);
+        assertTrue(next.message.contains("集结中 00:31"));assertFalse(flow.pending());
+        assertEquals(Kind.WAIT,flow.next(map(5),10000).kind);
+        assertEquals(Kind.NAVIGATE,flow.next(map(5),10600).kind);
+    }
+    @Test public void expiredClockDoesNotFreeTheSelectedPreset(){
+        MarchFlow flow=flow();flow.setPresets(1);flow.start(1000);enter(flow,0);sendFromList(flow,3000,0);
+        flow.next(map(1),7200);flow.next(map(1),8000);flow.next(map(1),8600);
+        assertEquals(1,flow.queueClockCount());
+        BearFlow.Decision wait=flow.next(clocks(1,clock(HuntMarches.Type.RALLY,1)),9000);
+        assertTrue(wait.message.contains("集结中 00:01"));assertEquals(400,wait.retryMillis);
+        assertEquals(Kind.WAIT,flow.next(map(1),11000).kind);
+        wait=flow.next(clocks(1,clock(HuntMarches.Type.RETURN,13)),11400);
+        assertTrue(wait.message.contains("返回中 00:13"));assertEquals(1,flow.submitted);
+        assertEquals(Kind.WAIT,flow.next(map(0),13000).kind);
+        assertEquals(Kind.NAVIGATE,flow.next(map(0),13700).kind);
+        flow.complete(true,13800);sendFromList(flow,15000,0);assertEquals(2,flow.submitted);
+    }
+    @Test public void unrelatedResourceReturningDoesNotReleaseTheOnlyPreset(){
+        MarchFlow flow=flow();flow.setPresets(1);flow.start(1000);enter(flow,1);sendFromList(flow,3000,0);
+        flow.next(map(2),7200);flow.next(map(2),8000);flow.next(map(2),8700);
+        flow.next(clocks(2,clock(HuntMarches.Type.IRON,1),clock(HuntMarches.Type.RALLY,62)),9100);
+        flow.next(map(1),11300);assertEquals(Kind.WAIT,flow.next(map(1),11900).kind);
+        assertEquals(1,flow.queueClockCount());
+        BearFlow.Decision wait=flow.next(clocks(1,clock(HuntMarches.Type.RETURN,10)),12100);
+        assertTrue(wait.message.contains("返回中 00:10"));assertFalse(flow.pending());
+        flow.next(map(0),13200);assertEquals(Kind.NAVIGATE,flow.next(map(0),13800).kind);
+    }
+    @Test public void onePresetFollowsItsRallyPastAnExternalReturnAndAnotherRally(){
+        MarchFlow flow=flow();flow.setPresets(1);flow.start(1000);enter(flow,2);sendFromList(flow,3000,0);
+        // The joined rally was 60 seconds from its 3s screenshot, hence its departure is at 63s.
+        flow.next(map(3),7500);flow.next(map(3),8200);flow.next(map(3),8800);
+        BearFlow.Decision decision=flow.next(clocks(3,clock(HuntMarches.Type.RETURN,4),
+                clock(HuntMarches.Type.RALLY,121),clock(HuntMarches.Type.RALLY,54)),9000);
+        assertTrue(decision.message.contains("集结中 00:54"));assertFalse(flow.pending());
+        flow.next(map(2),14300);flow.next(map(2),15000);
+        decision=flow.next(clocks(2,clock(HuntMarches.Type.RALLY,115),clock(HuntMarches.Type.RALLY,48)),15300);
+        assertTrue(decision.message.contains("集结中 00:48"));assertEquals(1,flow.submitted);
+        flow.next(map(2),64000);flow.next(map(2),64600);
+        decision=flow.next(clocks(2,clock(HuntMarches.Type.RALLY,65),clock(HuntMarches.Type.RETURN,11)),65000);
+        assertTrue(decision.message.contains("返回中 00:11"));
+        flow.next(map(1),76200);flow.next(map(1),76800);
+        assertEquals(Kind.WAIT,flow.next(clocks(1,clock(HuntMarches.Type.RALLY,53)),77100).kind);
+        assertFalse(flow.pending());assertEquals(Kind.WAIT,flow.next(map(1),77800).kind);
+        assertEquals(Kind.NAVIGATE,flow.next(map(1),78500).kind);flow.complete(true,78600);
+        sendFromList(flow,80000,0);assertEquals(2,flow.submitted);
+    }
+    @Test public void unreadableQueueFramePreservesAnOccupiedSinglePreset(){
+        MarchFlow flow=flow();flow.setPresets(1);flow.start(1000);enter(flow,0);sendFromList(flow,3000,0);
+        flow.next(map(1),7200);flow.next(map(1),8000);flow.next(map(1),8600);
+        BearFlow.Frame frame=clocks(1);frame.queueRows=null;
+        assertEquals(Kind.WAIT,flow.next(frame,9000).kind);
+        assertEquals(Kind.WAIT,flow.next(map(1),11300).kind);assertEquals(1,flow.queueClockCount());
+        assertTrue(flow.next(clocks(1,clock(HuntMarches.Type.RALLY,51)),11700).message.contains("集结中 00:51"));
+        assertTrue(flow.running);assertFalse(flow.pending());
+    }
+    @Test public void resourceOrUnreadableClocksCannotAuthorizeDispatch(){
+        MarchFlow flow=flow();flow.next(map(6),1000);flow.next(map(6),1700);
+        BearFlow.Frame resources=clocks(6,clock(HuntMarches.Type.IRON,8));
+        BearFlow.Decision wait=flow.next(resources,2100);
+        assertTrue(wait.message.contains("倒计时未读清"));assertEquals(1800,wait.retryMillis);assertFalse(flow.pending());
+        flow.next(map(6),4700);resources.ageMillis=6000;
+        wait=flow.next(resources,11000);assertEquals(Kind.WAIT,wait.kind);assertTrue(flow.running);assertEquals(-1,flow.queueClockCount());
+        flow.suspend(11100,false);assertEquals(Kind.WAIT,flow.next(map(0),12000).kind);assertFalse(flow.running);
+    }
+    @Test public void fiveMinuteReturnWithSlowFramesFillsTheFreedSlot(){
+        MarchFlow f=flow();f.setPresets(1<<3);f.start(1000);enter(f,5);
+        sendFromList(f,3000,3);
+        assertEquals(1,f.submitted);assertEquals(MarchFlow.Phase.RETURN_MAP,f.phase);
+        assertEquals(Kind.WAIT,f.next(map(6),8000).kind);
+        for(long t=10000;t<310000;t+=5000){
+            // Even a stale image showing an open slot cannot start navigation.
+            BearFlow.Frame view=map(t%10000==0?5:6);view.ageMillis=t%10000==0?5200:100;
+            assertEquals(Kind.WAIT,f.next(view,t).kind);assertTrue(f.running);assertFalse(f.pending());
+        }
+        assertEquals(Kind.WAIT,f.next(map(5),310000).kind);
+        assertEquals(Kind.NAVIGATE,f.next(map(5),310900).kind);f.complete(true,311000);
+        BearFlow.Frame oldList=list();oldList.ageMillis=4500;
+        assertEquals(Kind.WAIT,f.next(oldList,316000).kind);assertFalse(f.pending());
+        sendFromList(f,317000,3);assertEquals(2,f.submitted);
+    }
+    @Test public void intermittentSlowFrameCanNeitherSupplyNorEraseARecentVacancyReading(){
+        MarchFlow flow=flow();assertEquals(Kind.WAIT,flow.next(map(5),2000).kind);
+        BearFlow.Frame stale=map(6);stale.ageMillis=4500;
+        assertEquals(Kind.WAIT,flow.next(stale,7000).kind);
+        assertEquals(Kind.NAVIGATE,flow.next(map(5),8100).kind);
+        flow=flow();flow.next(map(5),2000);flow.next(stale,18000);
+        assertEquals(Kind.WAIT,flow.next(map(5),20000).kind);
+        assertEquals(Kind.NAVIGATE,flow.next(map(5),21000).kind);
+    }
+    @Test public void expiredImagesCannotActOrConfirmASecondDispatch(){
+        MarchFlow f=flow();enter(f,5);f.next(list(),3000);f.complete(true,3100);
+        f.next(deploy(),4400);f.complete(true,4500);
+        BearFlow.Frame old=deploy();old.ageMillis=4001;
+        assertEquals(Kind.WAIT,f.next(old,10000).kind);assertFalse(f.pending());
+        assertEquals(Kind.DEPLOY,f.next(deploy(),11000).kind);f.complete(true,11100);
+        BearFlow.Frame list=list();list.ageMillis=4001;
+        assertEquals(Kind.WAIT,f.next(list,17000).kind);assertEquals(0,f.submitted);
+        assertEquals(MarchFlow.Phase.VERIFY,f.phase);assertFalse(f.pending());
+        assertEquals(Kind.WAIT,f.next(list(),17800).kind);assertEquals(1,f.submitted);
+        f.suspend(18000,false);assertEquals(Kind.WAIT,f.next(map(5),20000).kind);assertFalse(f.running);
+    }
+    @Test public void staleFramesDoNotTurnMissingPageIntoAnImmediateTimeout(){
+        MarchFlow f=flow();BearFlow.Frame unknown=new BearFlow.Frame();
+        assertEquals(Kind.WAIT,f.next(unknown,1000).kind);
+        unknown.ageMillis=6000;assertEquals(Kind.WAIT,f.next(unknown,20000).kind);
+        unknown.ageMillis=20;assertEquals(Kind.WAIT,f.next(unknown,21000).kind);assertTrue(f.running);
+        assertEquals(Kind.PAUSE,f.next(unknown,37000).kind);
+    }
     @Test public void switchingFromHuntDismissesOldPageBeforeCountingMapSlots(){
         MarchFlow flow=flow();BearFlow.Frame page=new BearFlow.Frame();page.navigationBack=true;page.backX=30;page.backY=400;
         assertEquals(Kind.BACK,flow.next(page,1000).kind);flow.complete(true,1100);
@@ -198,12 +321,13 @@ public class MarchFlowTest {
     static BearFlow.Frame map(int used){BearFlow.Frame f=new BearFlow.Frame();f.map=true;f.marchUsed=used;f.shortcutX=950;f.shortcutY=800;return f;}
     static BearFlow.Frame hidden(){BearFlow.Frame f=map(-1);f.marchHidden=true;return f;}
     static BearFlow.Frame list(){BearFlow.Frame f=new BearFlow.Frame();f.header=true;f.rallyList=true;f.backX=60;f.backY=300;f.rows.add(new BearFlow.Row(0,900,700,true,60));return f;}
-    static BearFlow.Frame deploy(){BearFlow.Frame f=new BearFlow.Frame();f.formation=true;f.deploy=true;f.deployX=800;f.deployY=2200;f.backX=60;f.backY=300;java.util.Arrays.fill(f.savedPreset,true);return f;}
+    static BearFlow.Frame deploy(){return deploy(0);}
+    static BearFlow.Frame deploy(int active){BearFlow.Frame f=new BearFlow.Frame();f.activePreset=active;f.formation=true;f.deploy=true;f.deployX=800;f.deployY=2200;f.backX=60;f.backY=300;java.util.Arrays.fill(f.savedPreset,true);return f;}
     static void enter(MarchFlow f,int used){assertEquals(Kind.WAIT,f.next(map(used),1000).kind);assertEquals(Kind.NAVIGATE,f.next(map(used),1600).kind);f.complete(true,1700);}
     static void sendFromList(MarchFlow f,long t,int preset){
         assertEquals(Kind.JOIN,f.next(list(),t).kind);f.complete(true,t+100);
         BearFlow.Decision select=f.next(deploy(),t+1400);assertEquals(Kind.PRESET,select.kind);assertEquals(100+preset*100,select.x);f.complete(true,t+1500);
-        assertEquals(Kind.DEPLOY,f.next(deploy(),t+2300).kind);f.complete(true,t+2400);
+        assertEquals(Kind.DEPLOY,f.next(deploy(preset),t+2300).kind);f.complete(true,t+2400);
         assertEquals(Kind.WAIT,f.next(list(),t+3700).kind);
     }
     @Test public void zeroThroughFiveAllowAfterTwoReadings(){for(int n=0;n<6;n++){MarchFlow f=flow();enter(f,n);}}
@@ -263,7 +387,7 @@ public class MarchFlowTest {
         assertEquals(Kind.WAIT,f.next(detail,19200).kind);assertEquals(Kind.BACK,f.next(detail,20300).kind);f.complete(true,20400);
         s.rows.add(new BearFlow.Row(2,900,2100,true,60));assertEquals(2100,f.next(s,21700).y);f.complete(true,21800);
         assertEquals(200,f.next(deploy(),23100).x);f.complete(true,23200);
-        assertEquals(Kind.DEPLOY,f.next(deploy(),24000).kind);f.complete(true,24100);
+        assertEquals(Kind.DEPLOY,f.next(deploy(1),24000).kind);f.complete(true,24100);
         assertEquals(Kind.WAIT,f.next(s,25400).kind);
         assertTrue(f.running);assertEquals(MarchFlow.Phase.FIND,f.phase);assertEquals(2,f.nextPreset);assertEquals(2,f.submitted);
     }

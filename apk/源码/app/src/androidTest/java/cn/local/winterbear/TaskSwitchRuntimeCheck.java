@@ -21,6 +21,22 @@ public final class TaskSwitchRuntimeCheck {
     public static void main(String[] args){try{run(args);}catch(Throwable e){e.printStackTrace(System.out);System.exit(1);}}
     private static void run(String[] args)throws Exception{
         Looper.prepareMainLooper();
+        if(args.length==4 && "queue-clocks".equals(args[0])){
+            System.load(args[1]+"/libc++_shared.so");System.load(args[1]+"/libopencv_java4.so");
+            File assets=new File(args[2]);Bitmap image=load(args[3]);
+            FeedbackVision.Assets source=name->new FileInputStream(new File(assets,name));
+            try(HuntVision vision=new HuntVision(source,(b,r)->"")){
+                MarchPanel panel=vision.mapPanel(image);
+                require(panel!=null && panel.anchor!=null,"Missing map queue header");
+                int used=new MarchCounterVision(source).read(image,panel.counter(image,image.getWidth()/540.0));
+                require(used==3,"Real map occupancy "+used);
+                HuntMarches.Row[] rows=vision.queueClocks(image,panel,used);
+                int[] clocks={6,32,76};require(rows!=null && rows.length==3,"Missing concurrent rallies");
+                for(int i=0;i<3;i++)require(rows[i].type==HuntMarches.Type.RALLY && rows[i].seconds==clocks[i],"Wrong timer on row "+(i+1));
+                System.out.println("ANDROID BEAR QUEUE CLOCKS PASS: 3/6; 6/32/76 seconds");
+            }finally{image.recycle();}
+            return;
+        }
         BearService service=new BearService();
         RecognitionWorker worker=(RecognitionWorker)get(service,"worker");
         CountDownLatch entered=new CountDownLatch(1),released=new CountDownLatch(1),next=new CountDownLatch(1);
@@ -50,7 +66,15 @@ public final class TaskSwitchRuntimeCheck {
                 for(int i=0;i<6;i++){flow.presetX[i]=i*80+80;flow.presetY[i]=300;}
                 BearFlow.Frame map=new BearFlow.Frame();map.map=true;map.marchUsed=1;map.shortcutX=500;map.shortcutY=600;
                 flow.next(map,1000);require(flow.next(map,2000).kind==BearFlow.Kind.NAVIGATE,"Synthetic map setup");flow.complete(true,2000);
-                require(flow.next(f,4000).kind==BearFlow.Kind.JOIN,"Latest list does not produce JOIN");
+                f.ageMillis=5100;
+                require(flow.next(f,8000).kind==BearFlow.Kind.WAIT && flow.running && !flow.pending(),"Slow list must keep polling without input");
+                Bitmap fresh=load(args[2]);
+                try{
+                    bear.frame(fresh);BearFlow.Frame checked=bear.observe(flow.phase,f);
+                    require(checked.rallyList && checked.rows.size()>=2 && checked.rows.get(0).secondsLeft==41 && checked.rows.get(1).secondsLeft==55,"Fresh rally check lost its countdowns");
+                    require(flow.next(checked,9300).kind==BearFlow.Kind.JOIN,"No join after discarding stale list");
+                }finally{fresh.recycle();}
+                System.out.println("ANDROID BEAR STALE RECOVERY PASS");System.out.flush();
                 System.out.println("ANDROID LATEST RECORDING PASS: real Bitmap/OpenCV; bear list, 41/55 seconds, JOIN");System.out.flush();
             }
             try(HuntVision hunt=new HuntVision(p->new FileInputStream(new File(assets,p)),(b,r)->"")){

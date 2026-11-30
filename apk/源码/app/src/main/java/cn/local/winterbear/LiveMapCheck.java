@@ -11,7 +11,7 @@ final class LiveMapCheck {
     boolean accept(String foreground,int w,int h,boolean map,int count,boolean hidden,long capturedAt,long now){
         hidden=hidden&&!MarchCount.valid(count);
         if(hidden)count=-2;
-        if(foreground==null||foreground.isEmpty()||w<=0||h<=0||!map||(!hidden&&(count<0||count>6))||now<capturedAt||now-capturedAt>4000){reset();return false;}
+        if(foreground==null||foreground.isEmpty()||w<=0||h<=0||!map||(!hidden&&(count<0||count>6))||!BearFlow.Frame.fresh(now-capturedAt)){reset();return false;}
         boolean same=foreground.equals(app)&&w==width&&h==height&&count==used;
         if(same&&capturedAt-at>=500&&capturedAt-at<=6000){return true;}
         if(!same||capturedAt-at>6000){app=foreground;width=w;height=h;used=count;at=capturedAt;}

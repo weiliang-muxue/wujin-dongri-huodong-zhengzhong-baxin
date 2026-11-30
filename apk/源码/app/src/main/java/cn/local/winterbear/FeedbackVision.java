@@ -135,11 +135,16 @@ final class FeedbackVision implements AutoCloseable {
         List<Point> labels=hits(gray,formationLabel,new Rect(0,80,200,Math.max(0,rows*2/3-80)));
         labels.sort(java.util.Comparator.comparingDouble(p->p.x));
         for(Point label:labels){
-            if(near(gray,preset[0],label,-35,-73.5,-15,-52.5)!=null&&near(gray,preset[1],label,-1,-73.5,19,-52.5)!=null)return label;
+            if(PresetHighlight.hasLeadingPair(i->near(gray,preset[i],label,-35+33.5*i,-73.5,-15+33.5*i,-52.5)!=null))return label;
         }return null;
     }
     void formation(Mat fullGray,Mat fullColor,BearFlow.Frame frame,int width,int height,Config config){
         if(!frame.formation||frame.header||!ReferenceLayout.supported(width,height))return;
+        if(frame.deploy){
+            boolean complete=true;
+            for(boolean found:frame.savedPreset)complete&=found;
+            if(complete)return;
+        }
         int rows=Math.round(height*324f/width);
         formationAt(fullGray,fullColor,frame,width,height,config,rows);
         int legacy=new ReferenceLayout(width,height).feedbackHeight();

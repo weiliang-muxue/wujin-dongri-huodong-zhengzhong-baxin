@@ -152,9 +152,10 @@ final class HuntController {
                 if(copy==null){busy=false;pause("截图读取失败，请重试");return;}
                 Paint paint=new Paint();paint.setColor(Color.BLACK);new Canvas(copy).drawRect(mask.left,mask.top,mask.right,mask.bottom,paint);
                 final Bitmap frame=copy;final Mode mode=flow.options.mode;
+                final boolean verifying=flow.phase==Phase.VERIFY;
                 worker.submit(()->{
                     Frame observation=null;String failure=null;
-                    try{observation=reader.observe(frame,mode);RecognitionWorker.checkCancelled();}
+                    try{observation=verifying?reader.verifyDispatch(frame,mode):reader.observe(frame,mode);RecognitionWorker.checkCancelled();}
                     catch(CancellationException e){return;}
                     catch(Exception e){android.util.Log.e("WinterHunt","识别失败",e);failure="识别失败："+e.getClass().getSimpleName();}
                     final Frame f=observation;final String error=failure;

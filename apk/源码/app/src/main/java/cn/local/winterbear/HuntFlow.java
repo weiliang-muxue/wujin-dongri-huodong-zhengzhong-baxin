@@ -4,7 +4,7 @@ package cn.local.winterbear;
 final class HuntFlow {
     enum Mode { GIANT, BEAST }
     enum Page { UNKNOWN, MAP, SEARCH, GIANT, BEAST, RALLY, FORMATION, ENERGY, ERROR, ALLIANCE }
-    enum Kind { WAIT, STOP, OPEN, CATEGORY, LESS, MORE, SEARCH, TARGET, LAUNCH, PRESET, DEPLOY, BACK, DISMISS, USE, CLOSE }
+    enum Kind { WAIT, STOP, OPEN, CATEGORY, LESS, MORE, SEARCH, TARGET, LAUNCH, PRESET, DEPLOY, BACK, DISMISS, USE, CLOSE, SHOW_QUEUE, HIDE_QUEUE }
     enum Phase { MAP, SEARCH, RESULT, RALLY, FORMATION, SEND, VERIFY, RECOVER }
     static final class Options {
         final Mode mode; final int level,limit,canLimit,presetSelection;
@@ -26,7 +26,8 @@ final class HuntFlow {
         int width,height;
         Page page=Page.UNKNOWN; int used=-1,level=-1,category=-1,stock=-1,energy=-1;
         HuntMarches.Row[] marches;
-        boolean marchPanelAbsent,lowEnergy; final boolean[] presets=new boolean[6];
+        int activePreset=-1;
+        boolean queueDrawer,marchPanelAbsent,lowEnergy; final boolean[] presets=new boolean[6];
         long age; final int[][] points=new int[Kind.values().length][2];final int[][] flags=new int[6][2];
         void point(Kind k,int x,int y){points[k.ordinal()]=new int[]{x,y};}
         boolean contains(int x,int y){return x>0&&y>0&&x<width&&y<height;}
@@ -37,13 +38,17 @@ final class HuntFlow {
     }
     final Options options; Phase phase=Phase.MAP; boolean running;
     final HuntMarches marches=new HuntMarches();
+    private final PresetConfirmation confirmation=new PresetConfirmation();
     int nextPreset,submitted,cansUsed; private int selected,stableUsed=-2,stableCount,navigationAttempts;
     private int lastLevel=-1,levelFailures,categoryAttempts,batchLeft,stockBefore=-1,energyBefore=-1;
     private boolean awaitingCan,closingEnergy;private Kind pending,interrupted;private long waitUntil,since,unknownSince=-1;
     private long absentSince=-1,absentLast=-1;
+    private long emptySince=-1,lastEmpty=-1;
+    private boolean retriedEmpty,inspectedDrawer,requiresReadableRoster;
+    private int hideAttempts;
     HuntFlow(Options options){this.options=options;nextPreset=PresetOrder.next(options.presetSelection,0);}
     // The session ends on stamina/can allowance or a manual stop, not elapsed time.
-    void start(long now){running=true;phase=Phase.MAP;since=now;waitUntil=now;stableCount=0;navigationAttempts=0;pending=null;interrupted=null;}
+    void start(long now){emptySince=lastEmpty=-1;retriedEmpty=inspectedDrawer=requiresReadableRoster=false;hideAttempts=0;running=true;phase=Phase.MAP;since=now;waitUntil=now;stableCount=0;navigationAttempts=0;pending=null;interrupted=null;}
     // Pausing invalidates callbacks in the controller. Resume preserves the session's limits.
     void stop(){running=false;pending=null;}
     void suspend(long now,boolean dispatched){
@@ -56,12 +61,60 @@ final class HuntFlow {
         else if(action==Kind.PRESET)phase(Phase.FORMATION,now);
         else if(action==Kind.OPEN||action==Kind.SEARCH||action==Kind.TARGET||action==Kind.LAUNCH||action==Kind.CLOSE||action==Kind.DISMISS)interrupted=action;
     }
-    void resume(long now){running=true;pending=null;waitUntil=now;since=now;unknownSince=-1;absentSince=absentLast=-1;}
+    void resume(long now){emptySince=lastEmpty=-1;inspectedDrawer=false;hideAttempts=0;running=true;pending=null;waitUntil=now;since=now;unknownSince=-1;absentSince=absentLast=-1;}
     boolean pending(){return pending!=null;}
     private Action waitFor(String s){return new Action(Kind.WAIT,s,-1);}
     private Action halt(String s){stop();return new Action(Kind.STOP,s,-1);}
     private Action act(Kind k,String s){pending=k;return new Action(k,s,selected);}
-    private void phase(Phase p,long now){phase=p;since=now;unknownSince=-1;}
+    private void phase(Phase p,long now){
+        phase=p;since=now;unknownSince=-1;
+        if(p==Phase.VERIFY){emptySince=lastEmpty=-1;inspectedDrawer=false;}
+    }
+    private Action hideDrawer(Frame frame,long now){
+        int[] handle=frame.points[Kind.HIDE_QUEUE.ordinal()];
+        if(!frame.contains(handle[0],handle[1]))return unknown(now,"请收起左侧行军队列，以便读取地图行军栏");
+        if(hideAttempts>=2)return halt("行军队列未收起，请收起后继续");
+        hideAttempts++;return act(Kind.HIDE_QUEUE,"收起行军队列，核对地图");
+    }
+    private Action verifyDispatch(Frame f,long now){
+        long captured=now-f.age;
+        if(captured<=since)return unknown(now,"等待出征后的新画面");
+        boolean empty=f.page==Page.MAP && f.used==0 && f.marches!=null && f.marches.length==0;
+        if(!empty){emptySince=lastEmpty=-1;}
+        if(f.page!=Page.MAP)return unknown(now,"已点出征，等待返回野外地图");
+        if(f.used<0){
+            if(f.queueDrawer){inspectedDrawer=true;return hideDrawer(f,now);}
+            int[] handle=f.points[Kind.SHOW_QUEUE.ordinal()];
+            if(!inspectedDrawer && captured-since>=2500 && f.contains(handle[0],handle[1])){
+                inspectedDrawer=true;return act(Kind.SHOW_QUEUE,"展开野外行军队列，核对本次出征");
+            }
+            return unknown(now,"已返回地图，未读到队伍，请展开野外行军队列");
+        }
+        if(empty){
+            // A disappearing compact counter cannot prove that dispatch failed. Only an
+            // explicit zero or six idle labels in separate post-gesture images can do so.
+            if(captured>since && captured>lastEmpty){
+                if(emptySince<0 || captured-lastEmpty>4500)emptySince=captured;
+                lastEmpty=captured;
+            }
+            if(emptySince>=0 && lastEmpty-emptySince>=1500 && captured-since>=5000){
+                if(retriedEmpty)return halt("已重试一次，队列仍全部空闲，游戏未确认出征，已暂停");
+                retriedEmpty=true;requiresReadableRoster=false;marches.observe(f.marches,captured,false);
+                phase(Phase.MAP,now);stableCount=0;return waitFor("已确认队列全部空闲，重新搜索一次");
+            }
+            return now-since>20000?halt("未连续读到空闲队列，已暂停，请核对出征结果"):waitFor("队列显示全部空闲，正在再次核对");
+        }
+        if(f.marches!=null && f.marches.length==f.used && marches.observe(f.marches,captured,true)){
+            return recordedDispatch(now);
+        }
+        return now-since>15000?halt("未确认新增任务队伍，已暂停，请检查出征结果"):waitFor("确认本次出征队伍");
+    }
+    private Action recordedDispatch(long now){
+        submitted++;retriedEmpty=false;requiresReadableRoster=false;
+        nextPreset=PresetOrder.next(options.presetSelection,selected+1);
+        phase(Phase.MAP,now);stableCount=0;
+        return waitFor(activity()+" "+marches.active()+"/"+options.limit+" 队 · 已出征 "+submitted+" 次");
+    }
     private Action unknown(long now,String message){if(unknownSince<0)unknownSince=now;return now-unknownSince>18000?halt(message+"，已暂停"):waitFor(message);}
     static int batch(int cap,int used,int stock){int n=Math.min(4,Math.max(0,cap-used));return n>0&&stock>=n?n:0;}
     private Action reconcileInterrupted(Frame frame,long now){
@@ -94,8 +147,10 @@ final class HuntFlow {
     }
     Action next(Frame f,long now){
         if(!running||pending!=null)return waitFor("已暂停");
-        if(f.age<0||f.age>4000){absentSince=absentLast=-1;return unknown(now,"画面更新较慢，等待新截图");}
+        if(f.age<0||f.age>4000){emptySince=lastEmpty=absentSince=absentLast=-1;return unknown(now,"画面更新较慢，等待新截图");}
         if(f.page!=Page.MAP||!f.marchPanelAbsent)absentSince=absentLast=-1;
+        if(!f.queueDrawer)hideAttempts=0;
+        if(f.queueDrawer && f.used<0)requiresReadableRoster=true;
         if(now<waitUntil)return waitFor("等待游戏响应");
         if(interrupted!=null){Action recovery=reconcileInterrupted(f,now);if(recovery!=null)return recovery;}
         if(f.page==Page.MAP)navigationAttempts=0;
@@ -137,18 +192,14 @@ final class HuntFlow {
             if(f.page==Page.FORMATION||f.page==Page.SEARCH||f.page==Page.GIANT||f.page==Page.BEAST||f.page==Page.RALLY||f.page==Page.ALLIANCE)return act(Kind.BACK,"返回地图");
             return unknown(now,"等待返回地图");
         }
-        if(phase==Phase.VERIFY){
-            if(f.page==Page.MAP&&f.used>=0){
-                if(f.marches!=null&&f.marches.length==f.used&&marches.observe(f.marches,now-f.age,true)){submitted++;nextPreset=PresetOrder.next(options.presetSelection,selected+1);phase(Phase.MAP,now);stableCount=0;return waitFor(activity()+" "+marches.active()+"/"+options.limit+" 队 · 已出征 "+submitted+" 次");}
-                return now-since>15000?halt("未确认新增任务队伍，已暂停，请检查出征结果"):waitFor("确认本次出征队伍");
-            }
-            return unknown(now,"等待出征结果");
-        }
+        if(phase==Phase.VERIFY)return verifyDispatch(f,now);
         if(phase==Phase.MAP){
+            if(f.queueDrawer && f.used<0)return hideDrawer(f,now);
             if(f.page==Page.SEARCH||f.page==Page.GIANT||f.page==Page.BEAST||f.page==Page.RALLY||f.page==Page.FORMATION||f.page==Page.ALLIANCE)
                 return act(Kind.BACK,"返回地图开始本次任务");
             if(f.page!=Page.MAP)return unknown(now,"请停在野外地图");
             if(f.marchPanelAbsent){
+                if(requiresReadableRoster)return unknown(now,"行军队列未读全，等待清晰的地图行军栏");
                 stableUsed=-2;stableCount=0;
                 long capturedAt=now-f.age;
                 if(!marches.mayConfirmEmpty(capturedAt)){
@@ -170,7 +221,10 @@ final class HuntFlow {
             if(++stableCount<2)return waitFor("再次确认行军数量");
             if(f.marches==null||f.marches.length!=f.used)return unknown(now,"读取任务队伍，请保持行军列表可见");
             unknownSince=-1;
+            if(retriedEmpty && f.used>0 && marches.observe(f.marches,now-f.age,true))return recordedDispatch(now);
             marches.observe(f.marches,now-f.age,false);
+            requiresReadableRoster=false;
+            if(f.queueDrawer)return hideDrawer(f,now);
             if(marches.active()>=options.limit)return waitFor(activity()+" "+marches.active()+"/"+options.limit+" 队 · 等待本次队伍回城");
             if(f.used>=6)return waitFor("总行军 6/6 · 等待空位");
             selected=nextPreset;lastLevel=-1;levelFailures=0;categoryAttempts=0;
@@ -208,8 +262,13 @@ final class HuntFlow {
         if(phase==Phase.FORMATION||phase==Phase.SEND){
             if(f.page!=Page.FORMATION)return unknown(now,"等待出征编队");
             if(!f.presets[selected])return unknown(now,"读取第 "+(selected+1)+" 个预设旗帜");
-            if(phase==Phase.FORMATION)return act(Kind.PRESET,"选择第 "+(selected+1)+" 个预设");
-            // Use the selected preset directly. Troop-number OCR is not a dispatch gate.
+            if(phase==Phase.FORMATION){confirmation.reset();return act(Kind.PRESET,"选择第 "+(selected+1)+" 个预设");}
+            switch(confirmation.check(selected,f.activePreset,now-f.age)){
+                case WAIT:return waitFor(PresetConfirmation.waiting(selected));
+                case RETRY:return act(Kind.PRESET,"重新选择第 "+(selected+1)+" 个编队");
+                case STOP:return halt(PresetConfirmation.failed(selected));
+                case READY:break;
+            }
             return act(Kind.DEPLOY,f.lowEnergy?"体力不足，打开补充窗口":"出征第 "+(selected+1)+" 个预设");
         }
         return unknown(now,"等待识别游戏页面");
@@ -224,7 +283,7 @@ final class HuntFlow {
             case SEARCH:phase(Phase.RESULT,now);break;
             case TARGET:phase(options.mode==Mode.GIANT?Phase.RALLY:Phase.FORMATION,now);break;
             case LAUNCH:phase(Phase.FORMATION,now);break;
-            case PRESET:phase(Phase.SEND,now);break;
+            case PRESET:confirmation.tapped(now);phase(Phase.SEND,now);break;
             case DEPLOY:phase(Phase.VERIFY,now);break;
             case CLOSE:phase(Phase.SEND,now);batchLeft=0;break;
             case DISMISS:phase(Phase.RECOVER,now);break;
