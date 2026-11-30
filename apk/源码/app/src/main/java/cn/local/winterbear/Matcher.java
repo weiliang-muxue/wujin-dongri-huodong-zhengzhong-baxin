@@ -268,14 +268,22 @@ final class Matcher implements AutoCloseable {
         }
         if(!f.rows.isEmpty()){
             stage="读取每条集结倒计时";
+            // Every green + in one rally list is rendered at the same size, so the
+            // button scale is shared by all rows. The old code ran a template match
+            // per row only to recover this one number; match once and reuse it.
+            Mat sample=template("join_reference");
+            double q=1;
+            for(BearFlow.Row row:f.rows){
+                if(!row.available||row.x<=0||row.y<=0)continue;
+                Hit join=near("join_reference",row.x,row.y);
+                if(join!=null&&sample!=null&&sample.cols()>0){q=join.width*scale/sample.cols();break;}
+            }
+            int scaledWidth=(int)Math.round(config.width()*q);
             for(int i=0;i<f.rows.size();i++){
                 BearFlow.Row row=f.rows.get(i);
                 int seconds=-1;
-                if(row.available&&row.x>0&&row.y>0){
-                    Hit join=near("join_reference",row.x,row.y);Mat sample=template("join_reference");
-                    double q=join!=null&&sample!=null?join.width*scale/sample.cols():1;
-                    seconds=countdown.read(gray,(int)Math.round(config.width()*q),row.x,row.y,scale);
-                }
+                if(row.available&&row.x>0&&row.y>0)
+                    seconds=countdown.read(gray,scaledWidth,row.x,row.y,scale);
                 f.rows.set(i,new BearFlow.Row(row.order,row.x,row.y,row.available,seconds));
             }
         }

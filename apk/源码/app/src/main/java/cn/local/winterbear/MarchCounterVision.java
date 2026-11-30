@@ -21,9 +21,17 @@ final class MarchCounterVision {
         Bitmap normalized=Bitmap.createScaledBitmap(crop,w,h,true);int[] pixels=new int[w*h];
         try{normalized.getPixels(pixels,0,w,0,0,w,h);}
         finally{if(normalized!=image)normalized.recycle();if(crop!=normalized&&crop!=image)crop.recycle();}
+        // The three thresholds differ only in the cut-off, not in the pixel data.
+        // Decompose RGB once and share it instead of repeating the full scan per threshold.
+        int[] minima=new int[pixels.length],spreads=new int[pixels.length];
+        for(int i=0;i<pixels.length;i++){
+            int r=Color.red(pixels[i]),g=Color.green(pixels[i]),b=Color.blue(pixels[i]);
+            minima[i]=Math.min(r,Math.min(g,b));
+            spreads[i]=Math.max(r,Math.max(g,b))-minima[i];
+        }
         int value=-1,agreement=0;
         for(int threshold:new int[]{170,190,210}){
-            int candidate=read(pixels,w,h,threshold);
+            int candidate=read(minima,spreads,w,h,threshold);
             if(candidate<0)continue;
             if(value>=0&&value!=candidate)return -1;
             value=candidate;agreement++;
@@ -31,13 +39,9 @@ final class MarchCounterVision {
         return agreement>=2?value:-1;
     }
 
-    private int read(int[] pixels,int w,int h,int threshold){
-        boolean[] ink=new boolean[pixels.length];
-        for(int i=0;i<pixels.length;i++){
-            int r=Color.red(pixels[i]),g=Color.green(pixels[i]),b=Color.blue(pixels[i]);
-            int min=Math.min(r,Math.min(g,b)),max=Math.max(r,Math.max(g,b));
-            ink[i]=min>=threshold&&max-min<55;
-        }
+    private int read(int[] minima,int[] spreads,int w,int h,int threshold){
+        boolean[] ink=new boolean[minima.length];
+        for(int i=0;i<ink.length;i++)ink[i]=minima[i]>=threshold&&spreads[i]<55;
         List<CountdownDigits.Glyph> parts=new ArrayList<>();
         boolean[] seen=new boolean[ink.length];int[] queue=new int[ink.length];
         for(int start=0;start<ink.length;start++)if(ink[start]&&!seen[start]){
