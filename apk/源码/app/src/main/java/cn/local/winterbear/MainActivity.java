@@ -76,6 +76,10 @@ public final class MainActivity extends Activity {
             Ui.button(this,advanced,"无障碍被“受限设置”拦住",false,this::permissionHelp);
             Ui.button(this,advanced,"手动框选行军文字与数字",false,()->calibrate("march",0));
             Ui.button(this,advanced,"补录实际巨熊与绿色＋",false,()->calibrate("rally",0));
+            Ui.button(this,advanced,"主动集结：框选目标坐标文字",false,()->calibrate("rally_coord",0));
+            Ui.button(this,advanced,"主动集结：框选目标标题/标识（可选）",false,()->calibrate("rally_target_marker",0));
+            Ui.button(this,advanced,"主动集结：框选目标卡片“集结”按钮",false,()->calibrate("rally_target_button",0));
+            Ui.button(this,advanced,"主动集结：框选“发起集结”按钮",false,()->calibrate("rally_start",0));
             Ui.button(this,advanced,"检查内置测试图片（无需打开游戏）",false,this::checkOcr);
             note(advanced,"此项只识别 APK 内的固定 5/6 图片。它不会读取游戏，结果也不会用于判断是否上车。");
             Ui.button(this,advanced,"重新载入内置布局",false,()->new AlertDialog.Builder(this)

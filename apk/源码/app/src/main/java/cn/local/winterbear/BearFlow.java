@@ -27,6 +27,9 @@ public final class BearFlow {
         public long ageMillis;
         static boolean fresh(long age){return age>=0 && age<=4000;}
         public int marchUsed=-1,activePreset=-1;
+        public String rallyTargetText="";
+        public boolean rallyTargetMarker;
+        public int rallyButtonX,rallyButtonY,rallyStartX,rallyStartY;
         public int shortcutX,shortcutY,allianceX,allianceY,warX,warY,rallyX,rallyY,worldX,worldY,backX,backY;
         public final boolean[] savedPreset=new boolean[SLOTS];
         public final int[] presetX=new int[SLOTS],presetY=new int[SLOTS];

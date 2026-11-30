@@ -24,7 +24,7 @@ final class Matcher implements AutoCloseable {
     private final Map<String,Mat> colorTemplates=new HashMap<>();
     private Mat gray,color;
     private double scale;
-    interface Numbers {int read(Bitmap screenshot,Rect region);void close();}
+    interface Numbers {int read(Bitmap screenshot,Rect region);default String text(Bitmap screenshot,Rect region){return "";}void close();}
     private final Numbers counter;
     private Bitmap currentBitmap;
     private String stage="初始化";
@@ -168,6 +168,20 @@ final class Matcher implements AutoCloseable {
             }
         }
         f.map=panel!=null;
+        if(config.activeRally()&&phase==MarchFlow.Phase.RALLY_TARGET){
+            Rect coord=config.rallyCoordRect();
+            if(coord.width()>=12)f.rallyTargetText=counter.text(currentBitmap,coord);
+            if(config.has("rally_target_marker")){
+                Hit marker=near("rally_target_marker",config.p.getInt("rally_target_markerX",0),config.p.getInt("rally_target_markerY",0));
+                f.rallyTargetMarker=marker!=null;
+            }
+            Hit button=near("rally_target_button",config.p.getInt("rally_target_buttonX",0),config.p.getInt("rally_target_buttonY",0));
+            if(button!=null){f.rallyButtonX=button.x;f.rallyButtonY=button.y;}
+        }
+        if(config.activeRally()&&phase==MarchFlow.Phase.RALLY_DIALOG){
+            Hit start=near("rally_start",config.p.getInt("rally_startX",0),config.p.getInt("rally_startY",0));
+            if(start!=null){f.rallyStartX=start.x;f.rallyStartY=start.y;}
+        }
         f.header=header!=null;
         // A recognised rally page has no map counters or preset flags. Avoid
         // searching every absent template over this large screenshot.

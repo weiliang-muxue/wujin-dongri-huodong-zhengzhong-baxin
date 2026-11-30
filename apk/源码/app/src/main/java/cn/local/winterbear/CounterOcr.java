@@ -20,7 +20,7 @@ final class CounterOcr implements AutoCloseable,Matcher.Numbers {
     public int read(Bitmap screenshot,Rect region){
         return MarchCount.fromLines(text(screenshot,region));
     }
-    String text(Bitmap screenshot,Rect region){
+    public String text(Bitmap screenshot,Rect region){
         cn.local.automation.RecognitionWorker.checkCancelled();
         if(region.width()<12||region.height()<12||region.left<0||region.top<0||region.right>screenshot.getWidth()||region.bottom>screenshot.getHeight())return "";
         int used=counter==null?-1:counter.read(screenshot,region);

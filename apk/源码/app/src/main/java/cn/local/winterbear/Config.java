@@ -75,6 +75,16 @@ final class Config {
         return has("preset_marker"+slot)&&x>0&&y>0&&x<width()&&y<height();
     }
     boolean enabled(int slot) { return p.getBoolean("enabled" + slot, false); }
+    boolean activeRally() { return p.getBoolean("activeRally", false); }
+    int rallyTargetX() { return p.getInt("rallyTargetX", 582); }
+    int rallyTargetY() { return p.getInt("rallyTargetY", 704); }
+    int rallyTeam() { return p.getInt("rallyTeam", 1); }
+    void setActiveRally(boolean enabled,int x,int y,int team){
+        p.edit().putBoolean("activeRally",enabled).putInt("rallyTargetX",x).putInt("rallyTargetY",y).putInt("rallyTeam",team).apply();
+    }
+    Rect rallyCoordRect(){return new Rect(p.getInt("rallyCoordLeft",0),p.getInt("rallyCoordTop",0),p.getInt("rallyCoordRight",0),p.getInt("rallyCoordBottom",0));}
+    boolean activeRallyReady(){Rect r=rallyCoordRect();boolean coord=r.width()>=12&&r.height()>=12&&r.left>=0&&r.top>=0&&r.right<=width()&&r.bottom<=height();
+        return (coord||has("rally_target_marker"))&&has("rally_target_button")&&has("rally_start");}
     int presetSelection() {
         int selection=0;
         for(int preset=0;preset<SLOTS;preset++){
@@ -96,6 +106,10 @@ final class Config {
     static String captureLabel(String mode,int slot){
         if(mode.equals("auto_map"))return "自动连接游戏地图";
         if(mode.equals("march"))return "地图行军文字与 x/6 数字";
+        if(mode.equals("rally_coord"))return "主动集结：目标坐标文字";
+        if(mode.equals("rally_target_marker"))return "主动集结：目标卡片标题或固定标识（可选）";
+        if(mode.equals("rally_target_button"))return "主动集结：目标卡片“集结”按钮";
+        if(mode.equals("rally_start"))return "主动集结：“发起集结”按钮";
         if(mode.equals("rally"))return "巨熊标记与加入按钮";
         if(mode.equals("preset"))return "顶部第 "+(slot+1)+" 个预设旗帜";
         if(mode.equals("header"))return "集结页标题";
@@ -205,6 +219,12 @@ final class Config {
         if (!rallyReady()) return "请连接地图载入巨熊素材，或在高级设置补录巨熊标记";
         if (!has("back")||!has("world")||!has("formation"))return "请补录返回箭头、野外按钮和出征页固定标记";
         if (!has("shortcut")&&!(has("alliance")&&has("war")&&has("rally_tab")))return "请录入红色集结入口，或联盟→战争→集结的完整路线";
+        if (activeRally()) {
+            if (!activeRallyReady()) return "主动集结需要补录目标坐标区域或固定标识，以及目标集结按钮、发起集结按钮";
+            int team=rallyTeam()-1;
+            if(team<0||team>=SLOTS)return "主动集结队伍编号超出范围";
+            if(!ready(team))return label(team)+" 还缺队伍标签位置，请按顺序取样";
+        }
         int count = 0;
         for (int i = 0; i < SLOTS; i++) if (enabled(i)) {
             if (!ready(i)) return label(i) + " 还缺预设编队位置";
@@ -213,9 +233,9 @@ final class Config {
         return count == 0 ? "请完成并启用至少一个编队" : null;
     }
     void clearCalibration() {
-        for (String key : new String[]{"header", "deploy", "bear_row", "join_row","join_reference","bear_reference","bear_label","march_anchor"}) file(key).delete();
+        for (String key : new String[]{"header", "deploy", "bear_row", "join_row","join_reference","bear_reference","bear_label","march_anchor","rally_target_marker","rally_target_button","rally_start"}) file(key).delete();
         for(String[] entry:NAV)file(entry[0]).delete();
-        SharedPreferences.Editor e = p.edit().remove("target").remove("width").remove("height").remove("referenceLayout").remove("manualCalibration").remove("rallySampleReady").remove("countLeft").remove("countRight").remove("countTop").remove("countBottom").remove("mapVerified").remove("lastMapUsed").putInt("nextPreset",0).putBoolean("dry",true);
+        SharedPreferences.Editor e = p.edit().remove("target").remove("width").remove("height").remove("referenceLayout").remove("manualCalibration").remove("rallySampleReady").remove("countLeft").remove("countRight").remove("countTop").remove("countBottom").remove("mapVerified").remove("lastMapUsed").remove("activeRally").remove("rallyTargetX").remove("rallyTargetY").remove("rallyTeam").remove("rallyCoordLeft").remove("rallyCoordTop").remove("rallyCoordRight").remove("rallyCoordBottom").putInt("nextPreset",0).putBoolean("dry",true);
         for (int i=0; i<SLOTS; i++) {
             file("leader"+i).delete(); file("bear"+i).delete(); file("join"+i).delete();
             file("preset_marker"+i).delete();

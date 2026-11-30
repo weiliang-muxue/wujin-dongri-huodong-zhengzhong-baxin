@@ -5,12 +5,17 @@ import static cn.local.winterbear.BearFlow.*;
 
 /** Reserves a bounded batch of march slots, then follows rallies without a map round trip per tap. */
 final class MarchFlow {
-    enum Phase { MAP, ENTER_LIST, FIND, FORMATION, SEND, VERIFY, DISMISS_OVERFLOW, DISMISS_LATE, RETURN_LIST, RETURN_MAP }
+    enum Phase { MAP, ENTER_LIST, FIND, FORMATION, SEND, VERIFY, DISMISS_OVERFLOW, DISMISS_LATE, RETURN_LIST, RETURN_MAP,
+        RALLY_TARGET, RALLY_DIALOG, RALLY_FORMATION, RALLY_VERIFY }
     static final long CAPACITY_MAX_AGE=90_000;
     final int[] presetX=new int[PresetOrder.COUNT],presetY=new int[PresetOrder.COUNT];
     final boolean[] enabled=new boolean[PresetOrder.COUNT];
     boolean dry=true,running;
     int maxMinutes=30,nextPreset,submitted;
+    boolean activeRally;
+    String rallyTarget="";
+    int rallyTeam=1;
+    private boolean rallyPresetChosen;
     Phase phase=Phase.MAP;
     private Phase afterAction;
     private Kind pending;
@@ -35,7 +40,13 @@ final class MarchFlow {
         checkedAt=-1;unknownSince=-1;lastNav=-1;remaining=0;charged=false;attemptedMask=0;retryAt=0;
         failedRowY=-1;lastJoinY=-1;dialogAttempts=0;avoidRowUntil=0;markerMissingSince=-1;rallyDeadline=-1;resetEvidence();nextPreset=Math.floorMod(nextPreset,PresetOrder.COUNT);
     }
-    void stop(){session=false;running=false;pending=null;checkedAt=-1;remaining=0;resetEvidence();clearClock();singleDispatched=false;}
+    /** One-shot proactive rally: user positions the map near the target first. */
+    void startRally(long now,String target,int team){
+        session=true;running=true;pending=null;activeRally=true;rallyTarget=target==null?"":target;
+        rallyTeam=team;rallyPresetChosen=false;confirmation.reset();
+        phase=Phase.RALLY_TARGET;phaseSince=now;waitUntil=now;unknownSince=-1;
+    }
+    void stop(){session=false;running=false;pending=null;checkedAt=-1;remaining=0;resetEvidence();clearClock();singleDispatched=false;activeRally=false;}
     boolean canResume(long now){return session&&!expired(now);}
     void setPresets(int selection){
         if(!PresetOrder.valid(selection))throw new IllegalArgumentException("请至少选择一个有效编队");
@@ -147,6 +158,49 @@ final class MarchFlow {
         unknownSince=markerMissingSince=-1;
         return waitFor("画面已过期，自动重新截图");
     }
+    private static String normalizeCoord(String text){
+        String s=text==null?"":text.replace("（","(").replace("）",")").replace("，",",").replace("／","/").replaceAll("\\s","");
+        java.util.regex.Matcher m=java.util.regex.Pattern.compile("([0-9]{1,4})[,/\\s]([0-9]{1,4})").matcher(s);
+        return m.find()?m.group(1)+","+m.group(2):s;
+    }
+    private Decision rallyStep(Frame f,long now){
+        if(dry)return waitFor("只识别模式，不主动发起集结");
+        if(phase==Phase.RALLY_TARGET){
+            if(!f.map)return unrecognized(now,"请回到野外地图，先把目标移到附近");
+            String seen=normalizeCoord(f.rallyTargetText),want=normalizeCoord(rallyTarget);
+            if(!want.equals(seen)&&!f.rallyTargetMarker)return waitFor("未读到目标坐标 "+rallyTarget+" 或固定标识 · 请让目标卡片清晰可见");
+            if(f.rallyButtonX<=0||f.rallyButtonY<=0)return unrecognized(now,"未找到目标卡片的“集结”按钮，请重新取样");
+            return act(Kind.JOIN,f.rallyButtonX,f.rallyButtonY,Phase.RALLY_DIALOG,"目标 "+rallyTarget+" · 点击集结");
+        }
+        if(phase==Phase.RALLY_DIALOG){
+            if(f.rallyStartX>0&&f.rallyStartY>0)
+                return act(Kind.NAVIGATE,f.rallyStartX,f.rallyStartY,Phase.RALLY_FORMATION,"保持默认时间 · 发起集结");
+            if(f.map)return waitFor("等待集结时间窗口");
+            return unrecognized(now,"等待发起集结窗口");
+        }
+        if(phase==Phase.RALLY_FORMATION){
+            selected=rallyTeam-1;
+            if(selected<0||selected>=enabled.length||!enabled[selected])return pause("主动集结队伍未启用，请重新选择");
+            if(!f.formation&&!f.deploy)return unrecognized(now,"等待出征编队页");
+            if(!f.savedPreset[selected])return unrecognized(now,"读取第 "+(selected+1)+" 个队伍标签");
+            int px=f.presetX[selected]>0?f.presetX[selected]:presetX[selected];
+            int py=f.presetY[selected]>0?f.presetY[selected]:presetY[selected];
+            if(px<=0||py<=0)return unrecognized(now,"第 "+(selected+1)+" 个队伍还未取样");
+            if(!rallyPresetChosen)return act(Kind.PRESET,px,py,Phase.RALLY_FORMATION,"选择第 "+(selected+1)+" 个队伍");
+            switch(confirmation.check(selected,f.activePreset,now-f.ageMillis)){
+                case WAIT:return waitFor(PresetConfirmation.waiting(selected));
+                case RETRY:return act(Kind.PRESET,px,py,Phase.RALLY_FORMATION,"重新选择第 "+(selected+1)+" 个队伍");
+                case STOP:return pause(PresetConfirmation.failed(selected));
+                case READY:break;
+            }
+            return act(Kind.DEPLOY,f.deployX,f.deployY,Phase.RALLY_VERIFY,"提交第 "+(selected+1)+" 个队伍出征");
+        }
+        if(phase==Phase.RALLY_VERIFY){
+            if(f.map||f.header)return pause("已发起向 "+rallyTarget+" 的集结，任务完成");
+            return unrecognized(now,"等待出征结果");
+        }
+        return waitFor("等待画面");
+    }
     Decision next(Frame f,long now){
         if(!running)return waitFor("已暂停");
         if(expired(now))return pause("已达到本次运行时长");
@@ -155,6 +209,7 @@ final class MarchFlow {
             clockCount=-1;
             return waitForFreshFrame(now);
         }
+        if(activeRally)return rallyStep(f,now);
         if(f.queueClockSample){
             if(phase==Phase.MAP && f.map && !f.header && !f.formation && clockCount>0 && f.marchUsed==clockCount)
                 return queueWait(f,now);
@@ -339,6 +394,12 @@ final class MarchFlow {
     void complete(boolean success,long now){
         Kind kind=pending;pending=null;if(!running||kind==null)return;
         if(!success||expired(now)){stop();return;}
+        if(activeRally){
+            if(kind==Kind.PRESET){rallyPresetChosen=true;confirmation.tapped(now);}
+            if(afterAction!=null){phase=afterAction;phaseSince=now;unknownSince=-1;}
+            waitUntil=now+(kind==Kind.PRESET?550:700);
+            return;
+        }
         if(kind==Kind.PRESET)confirmation.tapped(now);
         if(kind==Kind.DEPLOY){remaining=Math.max(0,remaining-1);charged=true;nextPreset=(selected+1)%PresetOrder.COUNT;attemptedMask|=1<<selected;}
         if(phase!=afterAction){phase=afterAction;phaseSince=now;unknownSince=-1;}

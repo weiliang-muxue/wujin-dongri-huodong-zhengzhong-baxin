@@ -48,10 +48,24 @@ final class TaskChooser {
         LinearLayout form=content("打熊");
         PresetPicker presets=new PresetPicker(host,host.bearPresetSelection(),null);
         form.addView(presets);
+        Switch rally=new Switch(host);
+        rally.setText("主动向指定坐标发起集结");rally.setTextColor(Ui.TEXT);
+        rally.setMinHeight(Ui.dp(host,48));rally.setChecked(host.config().activeRally());form.addView(rally);
+        EditText targetX=number(host,form,"目标 X 坐标",host.config().rallyTargetX());
+        EditText targetY=number(host,form,"目标 Y 坐标",host.config().rallyTargetY());
+        EditText team=number(host,form,"使用第几个队伍（1–"+PresetOrder.COUNT+"）",host.config().rallyTeam());
+        form.addView(Ui.text(host,"开启前需在高级设置录入：目标坐标文字或标题标识、目标卡片“集结”按钮、“发起集结”按钮。",13,Ui.MUTED));
         Ui.button(host,form,"开始",true,()->{
             if(!presets.validateSelection())return;
+            Integer x=null,y=null,t=null;
+            boolean active=rally.isChecked();
+            if(active){
+                x=read(targetX,0,9999);y=read(targetY,0,9999);t=read(team,1,PresetOrder.COUNT);
+                if(x==null||y==null||t==null)return;
+            }
             dismiss();
-            host.startBearInGame(presets.selection());
+            if(active)host.startBearInGame(presets.selection(),true,x,y,t);
+            else host.startBearInGame(presets.selection());
         });
         Ui.button(host,form,"返回",false,this::show);
         show(form);

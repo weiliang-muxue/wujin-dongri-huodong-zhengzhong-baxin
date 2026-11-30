@@ -148,11 +148,15 @@ public final class BearService extends AccessibilityService {
     }
     Config config(){return config;}
     int bearPresetSelection(){return config.presetSelection();}
-    void startBearInGame(int presetSelection){
+    void startBearInGame(int presetSelection){startBearInGame(presetSelection,false,config.rallyTargetX(),config.rallyTargetY(),config.rallyTeam());}
+    void startBearInGame(int presetSelection,boolean activeRally,int targetX,int targetY,int team){
         if(!PresetOrder.valid(presetSelection))throw new IllegalArgumentException("请至少选择一个有效编队");
         stopAllModes();
         config.setPresetSelection(presetSelection);
-        if(config.mapVerified()&&config.validate()==null){
+        config.setActiveRally(activeRally,targetX,targetY,team);
+        if(config.mapVerified()){
+            String error=config.validate();
+            if(error!=null){setStatus(error);return;}
             prepareRun(false);
             final int token=generation;
             main.postDelayed(()->startInGameWhenReady(token,this::start,0),350);
@@ -213,9 +217,13 @@ public final class BearService extends AccessibilityService {
             flow.presetX[i]=config.p.getInt("presetX"+i,0);flow.presetY[i]=config.p.getInt("presetY"+i,0);
         }
         long now=SystemClock.elapsedRealtime();
-        boolean resuming=flow.canResume(now);
-        matcher.recoverToMap(!resuming);
-        if(resuming)flow.resume(now);else flow.start(now);
+        boolean activeRally=config.activeRally();
+        boolean resuming=!activeRally&&flow.canResume(now);
+        matcher.recoverToMap(!resuming||activeRally);
+        if(activeRally){
+            flow.stop();flow.start(now);
+            flow.startRally(now,config.rallyTargetX()+","+config.rallyTargetY(),config.rallyTeam());
+        }else if(resuming)flow.resume(now);else flow.start(now);
         bearRunStarted=true;
         foregroundGate.reset();
         overlayRecovery.reset();
@@ -223,7 +231,8 @@ public final class BearService extends AccessibilityService {
         if(moreButton!=null)moreButton.setVisibility(View.GONE);
         int session=generation;
         main.postDelayed(()->{if(session==generation&&flow.running)pause("已达到本次运行时长");},flow.remainingMillis(SystemClock.elapsedRealtime()));
-        setStatus(flow.dry?"只识别模式 · 检查行军 x/6":resuming?"继续当前跟车流程":"开始检查实际行军空位");cycle();
+        setStatus(activeRally?"主动集结 · 目标 "+config.rallyTargetX()+","+config.rallyTargetY()
+                :flow.dry?"只识别模式 · 检查行军 x/6":resuming?"继续当前跟车流程":"开始检查实际行军空位");cycle();
     }
     void showBubble() {
         if(destroyed)return;
@@ -643,6 +652,12 @@ public final class BearService extends AccessibilityService {
                     config.saveCrop("join_row",bitmap,joinRect);
                     config.p.edit().putInt("rowJoinDx",join.x-bear.centerX()).putInt("rowJoinDy",join.y-bear.centerY())
                         .putBoolean("rallySampleReady",true).apply();
+                }else if(mode.equals("rally_coord")){
+                    Rect coord=selection.rect();validateCrop(bitmap,coord);
+                    if(coord.width()>bitmap.getWidth()*.35||coord.height()>bitmap.getHeight()*.12)
+                        throw new IllegalArgumentException("坐标区域过大，请只框选目标卡片上的坐标文字");
+                    config.p.edit().putInt("rallyCoordLeft",coord.left).putInt("rallyCoordTop",coord.top)
+                            .putInt("rallyCoordRight",coord.right).putInt("rallyCoordBottom",coord.bottom).apply();
                 }else if(mode.equals("preset")){
                     Point point=selection.point();int radius=Math.max(16,bitmap.getWidth()/55);
                     Rect marker=new Rect(Math.max(0,point.x-radius),Math.max(0,point.y-radius),Math.min(bitmap.getWidth(),point.x+radius),Math.min(bitmap.getHeight(),point.y+radius));
