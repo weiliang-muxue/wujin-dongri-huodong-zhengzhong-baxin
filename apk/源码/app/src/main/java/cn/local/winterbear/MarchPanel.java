@@ -13,13 +13,26 @@ final class MarchPanel {
     final Point anchor, drawerHandle;
     final int visibleRows;
     final boolean drawer, allIdle;
+    /** A complete x/N verified beside this heading in the current frame. */
+    final int used, capacity;
+    final boolean countConflict;
     MarchPanel(Point anchor,int visibleRows){
+        this(anchor,visibleRows,-1,-1,false);
+    }
+    MarchPanel(Point anchor,int used,int capacity){
+        this(anchor,0,used,capacity,false);
+    }
+    private MarchPanel(Point anchor,int visibleRows,int used,int capacity,boolean conflict){
         this.anchor=anchor;this.visibleRows=visibleRows;drawer=false;allIdle=false;drawerHandle=null;
+        this.used=used;this.capacity=capacity;countConflict=conflict;
     }
     MarchPanel(boolean allIdle,Point handle){
         this.allIdle=allIdle;drawerHandle=handle;drawer=true;anchor=null;visibleRows=0;
+        used=-1;capacity=-1;countConflict=false;
     }
-    boolean absent(){return !drawer && anchor==null && visibleRows==0;}
+    static MarchPanel uncertain(){return new MarchPanel(null,0,-1,-1,true);}
+    boolean hasCount(){return MarchCount.valid(used,capacity);}
+    boolean absent(){return !drawer && !countConflict && anchor==null && visibleRows==0;}
 
     // Downsample only to shortlist the dark and light blue tabs. Text and row
     // matching still use the full normalized frame and independently verify the panel.

@@ -197,6 +197,8 @@ public class HuntFlowTest {
     @Test public void giantUsesDefaultRallyThenFirstPreset(){HuntFlow f=create(Mode.GIANT,6,0);toFormation(f);assertEquals(0,f.nextPreset);click(f,form(),Kind.DEPLOY);assertEquals(0,f.submitted);see(f,map(1));assertEquals(1,f.submitted);assertEquals(1,f.nextPreset);}
     @Test public void beastBypassesRallyDialog(){HuntFlow f=create(Mode.BEAST,2,0);toFormation(f);assertEquals(Phase.SEND,f.phase);click(f,form(),Kind.DEPLOY);see(f,map(1));assertEquals(1,f.submitted);}
     @Test public void fourGatheringMarchesDoNotUseActivityQuota(){for(Mode mode:Mode.values()){HuntFlow f=create(mode,1,0);enter(f,4);assertEquals(0,f.marches.active());assertEquals(Phase.SEARCH,f.phase);}}
+    Frame map(int n,int capacity){Frame f=map(n);f.capacity=capacity;return f;}
+    @Test public void smallerCapacityIsFullAtItsDenominator(){for(Mode mode:Mode.values()){HuntFlow f=create(mode,1,0);see(f,map(5,5));assertEquals(Kind.WAIT,see(f,map(5,5)).kind);assertEquals(Kind.WAIT,see(f,map(4,5)).kind);click(f,map(4,5),Kind.OPEN);}}
     @Test public void fullGameSlotsStillWait(){for(Mode mode:Mode.values()){HuntFlow f=create(mode,1,0);see(f,map(6));assertEquals(Kind.WAIT,see(f,map(6)).kind);assertEquals(Kind.WAIT,see(f,map(5)).kind);click(f,map(5),Kind.OPEN);}}
     @Test public void ownTaskReturnReopensSearch(){HuntFlow f=create(Mode.BEAST,1,0);toFormation(f);click(f,form(),Kind.DEPLOY);see(f,map(1));assertEquals(1,f.marches.active());see(f,map(1));assertEquals(Kind.WAIT,see(f,map(1)).kind);see(f,map(0));click(f,map(0),Kind.OPEN);assertEquals(0,f.marches.active());}
     Frame typedMap(HuntMarches.Type... types){Frame f=map(types.length);for(int i=0;i<types.length;i++)f.marches[i]=new HuntMarches.Row(0,-1,types[i]);return f;}

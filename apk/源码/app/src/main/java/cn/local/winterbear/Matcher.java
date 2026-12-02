@@ -22,9 +22,16 @@ final class Matcher implements AutoCloseable {
     private final Config config;
     private final Map<String,Mat> templates=new HashMap<>();
     private final Map<String,Mat> colorTemplates=new HashMap<>();
+    private final java.util.Set<String> missingTemplates=new java.util.HashSet<>();
     private Mat gray,color;
     private double scale;
-    interface Numbers {int read(Bitmap screenshot,Rect region);default String text(Bitmap screenshot,Rect region){return "";}void close();}
+    interface Numbers {
+        int read(Bitmap screenshot,Rect region);
+        default String text(Bitmap screenshot,Rect region){return "";}
+        /** Denominator of the last complete read(); annotated replays keep the historical 6. */
+        default int capacity(){return MarchCount.DEFAULT_CAPACITY;}
+        void close();
+    }
     private final Numbers counter;
     private Bitmap currentBitmap;
     private String stage="初始化";
@@ -32,6 +39,7 @@ final class Matcher implements AutoCloseable {
     private final FeedbackVision feedback;
     private final CountdownVision countdown;
     private HuntVision navigation;
+    private SpecialMarchVision specialVision;
     private boolean recoverToMap;
     void recoverToMap(boolean value){recoverToMap=value;}
     Matcher(Config config) {
@@ -88,11 +96,14 @@ final class Matcher implements AutoCloseable {
     }
     private Mat template(String key) {
         if(templates.containsKey(key)) return templates.get(key);
+        // Unsampled slots (e.g. presets 7-12) used to hit the disk on every
+        // formation frame. A Matcher lives for one run; pause closes it.
+        if(missingTemplates.contains(key))return null;
         boolean referenceScale=key.equals("bear_label");
         boolean marchCore=key.equals("march_anchor_core");
         String sourceKey=marchCore?"march_anchor":key;
         double factor=referenceScale?config.width()/1080.0:config.p.getFloat(sourceKey+"Scale",1f);
-        Bitmap bitmap=config.image(sourceKey); if(bitmap==null) return null;
+        Bitmap bitmap=config.image(sourceKey); if(bitmap==null){missingTemplates.add(key);return null;}
         Mat rgba=new Mat(), original=new Mat(), result=new Mat(),rgb=new Mat();
         try {
             Utils.bitmapToMat(bitmap,rgba); Imgproc.cvtColor(rgba,original,Imgproc.COLOR_RGBA2GRAY);
@@ -123,12 +134,41 @@ final class Matcher implements AutoCloseable {
         Mat expected=colorTemplates.get(key);
         org.opencv.core.Rect area=new org.opencv.core.Rect(left,top,right-left,bottom-top);
         java.util.function.Predicate<VisualLocator.Match> accepted=expected==null?null:candidate->VisualLocator.sameColor(color,expected,candidate,35);
-        List<VisualLocator.Match> matches=!adaptive?VisualLocator.find(gray,tpl,area,config.threshold(),limit,false):key.equals("join_reference")&&limit>2
-                ?VisualLocator.findRepeated(gray,tpl,area,config.threshold(),limit,false,accepted)
-                :VisualLocator.findAdaptive(gray,tpl,area,config.threshold(),limit,false,accepted);
+        List<VisualLocator.Match> matches;
+        if(!adaptive)matches=VisualLocator.find(gray,tpl,area,config.threshold(),limit,false);
+        else if(key.equals("join_reference")&&limit>2)matches=VisualLocator.findRepeated(gray,tpl,area,config.threshold(),limit,false,accepted);
+        else{
+            // Safety-first scale lock: try the size this template matched at in an
+            // earlier frame of this run. It is accepted only under the same rule
+            // findAdaptive already uses for its own early exit (limit reached at
+            // one scale, same threshold and colour check). Anything less falls
+            // back to the full multi-scale search, so recognition never narrows.
+            matches=lockedFind(key,tpl,area,limit,accepted);
+            if(matches==null)matches=VisualLocator.findAdaptive(gray,tpl,area,config.threshold(),limit,false,accepted);
+            if(!matches.isEmpty()){VisualLocator.Match best=matches.get(0);lockedSize.put(key,new int[]{best.width,best.height});}
+        }
         for(VisualLocator.Match m:matches)
             hits.add(new Hit((int)Math.round(m.x/scale),(int)Math.round(m.y/scale),(int)Math.ceil(m.width/scale),(int)Math.ceil(m.height/scale),m.confidence));
         return hits;
+    }
+    /** Observed template sizes in this run's normalized frame; cleared on close(). */
+    private final Map<String,int[]> lockedSize=new HashMap<>();
+    private List<VisualLocator.Match> lockedFind(String key,Mat tpl,org.opencv.core.Rect area,int limit,java.util.function.Predicate<VisualLocator.Match> accepted){
+        int[] size=lockedSize.get(key);
+        if(size==null||size[0]<8||size[1]<8)return null;
+        // Same size as the template: findAdaptive's own first pass is identical.
+        if(size[0]==tpl.cols()&&size[1]==tpl.rows())return null;
+        Mat scaled=new Mat();
+        try{
+            Imgproc.resize(tpl,scaled,new Size(size[0],size[1]),0,0,size[0]<tpl.cols()?Imgproc.INTER_AREA:Imgproc.INTER_CUBIC);
+            int candidates=accepted==null?limit:Math.max(8,limit*4);
+            List<VisualLocator.Match> result=new ArrayList<>();
+            for(VisualLocator.Match m:VisualLocator.find(gray,scaled,area,config.threshold(),candidates,false)){
+                if(accepted==null||accepted.test(m))result.add(m);
+                if(result.size()==limit)break;
+            }
+            return result.size()>=limit?result:null;
+        }finally{scaled.release();}
     }
     Hit near(String key,int x,int y) {
         Mat tpl=template(key); if(tpl==null) return null;
@@ -168,8 +208,12 @@ final class Matcher implements AutoCloseable {
             }
         }
         f.map=panel!=null;
+        if(config.activeRally()&&f.map){
+            if(specialVision==null)specialVision=new SpecialMarchVision(config::openAsset);
+            f.specialMarch=specialVision.read(mapGray,!panel.drawer);
+        }
         // Parallel mode needs the target while the follow loop still owns MAP.
-        if(config.activeRally()&&(f.map||phase==MarchFlow.Phase.RALLY_TARGET)){
+        if(config.activeRally()&&f.map&&f.specialMarch==SpecialMarchState.Visibility.ABSENT){
             Rect coord=config.rallyCoordRect();
             if(coord.width()>=12)f.rallyTargetText=counter.text(currentBitmap,coord);
             if(config.has("rally_target_marker")){
@@ -209,12 +253,20 @@ final class Matcher implements AutoCloseable {
         }
         if(f.map){
             Rect count=panel.counter(currentBitmap,w/540.);
-            if(!panel.drawer && (count==null || config.p.getBoolean("manualCalibration",false))){
+            boolean manualCounter=config.p.getBoolean("manualCalibration",false);
+            if(!panel.drawer && !panel.countConflict && (count==null || manualCounter)){
                 Rect calibrated=calibratedMarchCounter(w,height);
                 if(calibrated!=null)count=calibrated;
             }
-            if(count!=null && config.marchReady()){
+            if(panel.hasCount() && !manualCounter){
+                f.marchUsed=panel.used;f.marchCapacity=panel.capacity;
+            }else if(!panel.countConflict && count!=null && config.marchReady()){
                 stage="读取行军数量";f.marchUsed=panel.checkedCount(counter.read(currentBitmap,count));
+                int capacity=counter.capacity();
+                if(MarchCount.valid(f.marchUsed)){
+                    if(MarchCount.valid(f.marchUsed,capacity))f.marchCapacity=capacity;
+                    else f.marchUsed=-1;
+                }
             }
             if(panel.allIdle)f.marchUsed=0;
             f.worldMapChrome=true;f.marchHidden=count==null && panel.absent();
@@ -224,7 +276,7 @@ final class Matcher implements AutoCloseable {
                 f.queueRows=navigation.queueClocks(currentBitmap,mapGray,panel,clockCount);
                 return f;
             }
-            if(phase!=null && (f.marchUsed==6 || (f.marchUsed<0 && !f.marchHidden)
+            if(phase!=null && (f.marchUsed>=f.marchCapacity ||(f.marchUsed<0 && !f.marchHidden)
                     || phase==MarchFlow.Phase.VERIFY || phase==MarchFlow.Phase.RETURN_MAP))return f;
             stage="识别地图入口";
             if(expired!=null && expired.map && expired.shortcutX<=0 && expired.allianceX>0 && config.has("war") && config.has("rally_tab")){
@@ -311,12 +363,17 @@ final class Matcher implements AutoCloseable {
         // each one. Do not run two full-column bear pyramids plus another
         // duplicate scan for every frame of the same list.
         List<Hit> joins=find("join_reference",new Rect((int)(w*.70),height/6,w,(int)(height*.94)),8);
+        // All rows of one list share a render scale. Once the label matched at
+        // the template scale in this frame, a multi-scale pyramid for the same
+        // label on another (non-bear) row cannot find a different size.
+        boolean labelScaleConfirmed=false;
         for(Hit join:joins){
             int band=(int)(w*.23);
             Rect targetArea=new Rect(0,Math.max(0,join.y-band),(int)(w*.45),Math.min(height,join.y+band));
             List<Hit> targets=find("bear_label",targetArea,1,false);
+            if(!targets.isEmpty())labelScaleConfirmed=true;
             if(targets.isEmpty())targets=find("bear_reference",targetArea,1);
-            if(targets.isEmpty())targets=find("bear_label",targetArea,1);
+            if(targets.isEmpty()&&!labelScaleConfirmed)targets=find("bear_label",targetArea,1);
             if(!targets.isEmpty()){
                 Hit target=targets.get(0);
                 detections.add(new RallyOrder.Detection(target.x,target.y,join.x,join.y,true,target.confidence));
@@ -333,7 +390,7 @@ final class Matcher implements AutoCloseable {
     private MarchPanel mapPanel(){
         if(navigation==null)navigation=new HuntVision(config::openAsset,(b,r)->"");
         prepareMap();
-        return navigation.mapPanel(mapSmall,mapGray,mapRows);
+        return navigation.mapPanel(currentBitmap,mapSmall,mapGray,mapRows);
     }
     private Hit nearConfigured(String key){return near(key,config.p.getInt(key+"X",0),config.p.getInt(key+"Y",0));}
     private Hit customJoin(Hit bear){
@@ -418,6 +475,7 @@ final class Matcher implements AutoCloseable {
         return result;
     }
     @Override public void close() {
+        if(specialVision!=null)specialVision.close();
         if(navigation!=null)navigation.close();
         counter.close();currentBitmap=null;
         feedback.close();
@@ -428,5 +486,6 @@ final class Matcher implements AutoCloseable {
         mapReady=false;
         for(Mat mat:templates.values()) mat.release(); templates.clear();
         for(Mat mat:colorTemplates.values())mat.release();colorTemplates.clear();
+        lockedSize.clear();missingTemplates.clear();
     }
 }

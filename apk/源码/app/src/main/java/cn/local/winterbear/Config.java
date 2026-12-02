@@ -107,7 +107,7 @@ final class Config {
     boolean marchReady(){Rect r=counterRect();return has("march_anchor")&&r.width()>=12&&r.height()>=12&&r.left>=0&&r.top>=0&&r.right<=width()&&r.bottom<=height();}
     static String captureLabel(String mode,int slot){
         if(mode.equals("auto_map"))return "自动连接游戏地图";
-        if(mode.equals("march"))return "地图行军文字与 x/6 数字";
+        if(mode.equals("march"))return "地图行军文字与 x/N 数字";
         if(mode.equals("rally_coord"))return "主动集结：目标坐标文字";
         if(mode.equals("rally_target_marker"))return "主动集结：目标卡片标题或固定标识（可选）";
         if(mode.equals("rally_target_button"))return "主动集结：目标卡片“集结”按钮";
@@ -209,7 +209,7 @@ final class Config {
     }
     String validate() {
         if (target().isEmpty()) return "请先在地图录入行军区域，绑定目标游戏";
-        if (!marchReady())return "请录入地图行军文字与 x/6 数字区域";
+        if (!marchReady())return "请录入地图行军文字与 x/N 数字区域";
         if (dry())return null;
         return automaticError();
     }

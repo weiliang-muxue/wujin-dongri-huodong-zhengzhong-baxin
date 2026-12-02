@@ -17,6 +17,12 @@ def verify(apk: Path, version: str) -> dict:
         for name in ('assets/feedback/deploy.png','assets/reference/bear_label.png',
                      'assets/feedback/troop_overflow_v2.png','assets/feedback/confirm_ok_v2.png'):
             if name not in names:raise ValueError('Missing bear asset: '+name)
+        if tuple(map(int,version.split('.'))) >= (2,1,23):
+            if 'assets/reference/special_header.png' not in names:
+                raise ValueError('Missing separate special-march heading asset')
+            marker='集结时间窗口未出现，请确认目标状态后继续'
+            if not any(marker.encode('utf-8') in blob for blob in dex):
+                raise ValueError('APK is missing bounded proactive-dialog wait')
         if tuple(map(int,version.split('.'))) >= (2,1,0):
             for key in ('map_search','search','rally_action','attack_action','rally_start','energy_can','energy_use','energy_close'):
                 if f'assets/hunt/{key}.png' not in names:raise ValueError('Missing hunt asset: '+key)

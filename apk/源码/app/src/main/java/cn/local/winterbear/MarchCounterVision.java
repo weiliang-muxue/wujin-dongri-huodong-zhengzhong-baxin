@@ -6,12 +6,22 @@ import android.graphics.Rect;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Reads a complete white x/6 in an anchored crop, without reading scenery behind it. */
+/** Reads a complete white x/N (N=1..6) in an anchored crop, without reading scenery behind it. */
 final class MarchCounterVision {
     private final CountdownDigits digits;
     MarchCounterVision(FeedbackVision.Assets assets){digits=HuntGlyphs.load(assets,"march_digits");}
 
+    /** Numerator only, kept for existing callers and replays. */
     int read(Bitmap image,Rect region){
+        int pair=readPacked(image,region);
+        return pair<0?-1:pair/10;
+    }
+    /** {used, capacity} of one complete x/N counter, or null when unclear. */
+    int[] readPair(Bitmap image,Rect region){
+        int pair=readPacked(image,region);
+        return pair<0?null:new int[]{pair/10,pair%10};
+    }
+    private int readPacked(Bitmap image,Rect region){
         if(region.left<0||region.top<0||region.right>image.getWidth()||region.bottom>image.getHeight()
                 ||region.width()<12||region.height()<12)return -1;
         // Normalize small crops before binarizing. Thresholding a 15 px digit
@@ -65,7 +75,8 @@ final class MarchCounterVision {
                     ||slash.left<a.right||b.left<slash.right||slash.left-a.right>height*.35||b.left-slash.right>height*.35
                     ||!slash(slash,ink,w))continue;
             int numerator=digits.digit(digits.normalize(a,ink,w)),denominator=digits.digit(digits.normalize(b,ink,w));
-            if(numerator<0||numerator>6||denominator!=6)continue;
+            // The denominator is the account's ordinary queue capacity (e.g. 2/5).
+            if(!MarchCount.valid(numerator,denominator))continue;
             // An adjacent digit on the same baseline makes e.g. 13/6 invalid.
             boolean extra=false;
             for(int j=0;j<parts.size();j++)if(j<i||j>i+2){CountdownDigits.Glyph g=parts.get(j);
@@ -73,7 +84,7 @@ final class MarchCounterVision {
                         &&((g.right<=a.left&&a.left-g.right<height*.4)||(g.left>=b.right&&g.left-b.right<height*.4)))extra=true;
             }
             if(extra)continue;
-            answer=numerator;matches++;
+            answer=numerator*10+denominator;matches++;
         }
         return matches==1?answer:-1;
     }

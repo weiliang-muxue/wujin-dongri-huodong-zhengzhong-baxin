@@ -18,6 +18,9 @@ final class Config {
         p.scale=geometry.scale();
     }
     InputStream openAsset(String path)throws IOException{return Files.newInputStream(assets.resolve(path));}
+    FeedbackVision.Assets assets(){return this::openAsset;}
+    boolean activeRally(){return false;}
+    Rect rallyCoordRect(){return new Rect(0,0,0,0);}
     int width(){return w;}int height(){return h;}
     float threshold(){return .88f;}
     Bitmap image(String key){return BitmapFactory.decodeFile(assets.resolve("reference/"+key+".png").toString());}

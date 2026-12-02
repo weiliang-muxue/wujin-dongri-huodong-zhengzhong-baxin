@@ -16,6 +16,8 @@ cn/local/winterbear/PresetHighlight.java
 cn/local/winterbear/MarchPanel.java
 cn/local/winterbear/BearFlow.java
 cn/local/winterbear/MarchFlow.java
+cn/local/winterbear/SpecialMarchState.java
+cn/local/winterbear/SpecialMarchVision.java
 cn/local/winterbear/MarchCount.java
 cn/local/winterbear/MarchCounterVision.java
 cn/local/winterbear/ReferenceLayout.java

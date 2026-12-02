@@ -19,6 +19,7 @@ public final class BearFlow {
         public boolean header, deploy;
         public boolean map, formation, autoJoin, navigationBack;
         public boolean marchHidden, rallyList, troopOverflow, worldMapChrome;
+        public SpecialMarchState.Visibility specialMarch=SpecialMarchState.Visibility.UNKNOWN;
         public int dialogOkX,dialogOkY;
         public boolean rallyTooLate;
         public int cancelX,cancelY;
@@ -27,6 +28,8 @@ public final class BearFlow {
         public long ageMillis;
         static boolean fresh(long age){return age>=0 && age<=4000;}
         public int marchUsed=-1,activePreset=-1;
+        /** Ordinary march capacity read from the same x/N counter (2/5 → 5). */
+        public int marchCapacity=MarchCount.DEFAULT_CAPACITY;
         public String rallyTargetText="";
         public boolean rallyTargetMarker;
         public int rallyButtonX,rallyButtonY,rallyStartX,rallyStartY;

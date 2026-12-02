@@ -25,6 +25,8 @@ final class HuntFlow {
     static final class Frame {
         int width,height;
         Page page=Page.UNKNOWN; int used=-1,level=-1,category=-1,stock=-1,energy=-1;
+        /** Ordinary march capacity from the same x/N counter. */
+        int capacity=MarchCount.DEFAULT_CAPACITY;
         HuntMarches.Row[] marches;
         int activePreset=-1;
         boolean queueDrawer,marchPanelAbsent,lowEnergy; final boolean[] presets=new boolean[PresetOrder.COUNT];
@@ -39,7 +41,7 @@ final class HuntFlow {
     final Options options; Phase phase=Phase.MAP; boolean running;
     final HuntMarches marches=new HuntMarches();
     private final PresetConfirmation confirmation=new PresetConfirmation();
-    int nextPreset,submitted,cansUsed; private int selected,stableUsed=-2,stableCount,navigationAttempts;
+    int nextPreset,submitted,cansUsed; private int selected,stableUsed=-2,stableCapacity=-1,stableCount,navigationAttempts;
     private int lastLevel=-1,levelFailures,categoryAttempts,batchLeft,stockBefore=-1,energyBefore=-1;
     private boolean awaitingCan,closingEnergy;private Kind pending,interrupted;private long waitUntil,since,unknownSince=-1;
     private long absentSince=-1,absentLast=-1;
@@ -217,7 +219,7 @@ final class HuntFlow {
                 return act(Kind.OPEN,"打开地图搜索");
             }
             if(f.used<0)return unknown(now,"读取地图行军数量");
-            if(f.used!=stableUsed){stableUsed=f.used;stableCount=1;return waitFor("确认行军 "+f.used+"/6");}
+            if(f.used!=stableUsed||f.capacity!=stableCapacity){stableUsed=f.used;stableCapacity=f.capacity;stableCount=1;return waitFor("确认行军 "+MarchCount.format(f.used,f.capacity));}
             if(++stableCount<2)return waitFor("再次确认行军数量");
             if(f.marches==null||f.marches.length!=f.used)return unknown(now,"读取任务队伍，请保持行军列表可见");
             unknownSince=-1;
@@ -226,7 +228,7 @@ final class HuntFlow {
             requiresReadableRoster=false;
             if(f.queueDrawer)return hideDrawer(f,now);
             if(marches.active()>=options.limit)return waitFor(activity()+" "+marches.active()+"/"+options.limit+" 队 · 等待本次队伍回城");
-            if(f.used>=6)return waitFor("总行军 6/6 · 等待空位");
+            if(f.used>=f.capacity)return waitFor("总行军 "+MarchCount.format(f.used,f.capacity)+" · 等待空位");
             selected=nextPreset;lastLevel=-1;levelFailures=0;categoryAttempts=0;
             return act(Kind.OPEN,"打开地图搜索");
         }

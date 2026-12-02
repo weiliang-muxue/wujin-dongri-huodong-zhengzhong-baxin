@@ -215,21 +215,32 @@ public final class BearService extends AccessibilityService {
         activateBear();
         try { matcher=new Matcher(config); } catch(Exception e){setStatus("图像组件无法启动："+e.getMessage());return;}
         generation++;flow.dry=config.dry();flow.maxMinutes=config.minutes();flow.nextPreset=config.p.getInt("nextPreset",0);
-        flow.setPresets(config.presetSelection());
+        boolean activeRally=config.activeRally();
+        boolean parallel=activeRally&&config.rallyParallel();
+        String rallyTarget=config.rallyTargetX()+","+config.rallyTargetY();
+        int selection=config.presetSelection();
+        // startParallel excludes the active team from the follow rotation.
+        // Reapplying the unfiltered selection would stop the suspended session.
+        if(parallel){
+            int following=selection&~(1<<(config.rallyTeam()-1));
+            // Recognition-only mode may have just the active team selected;
+            // preserve a valid configuration while startParallel reserves it.
+            if(PresetOrder.valid(following))selection=following;
+        }
+        flow.setPresets(selection);
         for(int i=0;i<Config.SLOTS;i++){
             flow.presetX[i]=config.p.getInt("presetX"+i,0);flow.presetY[i]=config.p.getInt("presetY"+i,0);
         }
         long now=SystemClock.elapsedRealtime();
-        boolean activeRally=config.activeRally();
-        boolean parallel=activeRally&&config.rallyParallel();
-        boolean resuming=!activeRally&&flow.canResume(now);
-        matcher.recoverToMap(!resuming||activeRally);
-        if(parallel){
-            flow.startParallel(now,config.rallyTargetX()+","+config.rallyTargetY(),config.rallyTeam());
+        boolean resuming=flow.canResumeTask(now,activeRally,parallel,rallyTarget,config.rallyTeam());
+        matcher.recoverToMap(!resuming);
+        if(resuming)flow.resume(now);
+        else if(parallel){
+            flow.startParallel(now,rallyTarget,config.rallyTeam());
         }else if(activeRally){
             flow.stop();flow.start(now);
-            flow.startRally(now,config.rallyTargetX()+","+config.rallyTargetY(),config.rallyTeam());
-        }else if(resuming)flow.resume(now);else flow.start(now);
+            flow.startRally(now,rallyTarget,config.rallyTeam());
+        }else{flow.stop();flow.start(now);}
         bearRunStarted=true;
         foregroundGate.reset();
         overlayRecovery.reset();
@@ -239,7 +250,7 @@ public final class BearService extends AccessibilityService {
         main.postDelayed(()->{if(session==generation&&flow.running)pause("已达到本次运行时长");},flow.remainingMillis(SystemClock.elapsedRealtime()));
         setStatus(parallel?"1 队主动集结 + 其余队伍跟车 · 目标 "+config.rallyTargetX()+","+config.rallyTargetY()
                 :activeRally?"主动集结 · 目标 "+config.rallyTargetX()+","+config.rallyTargetY()
-                :flow.dry?"只识别模式 · 检查行军 x/6":resuming?"继续当前跟车流程":"开始检查实际行军空位");cycle();
+                :flow.dry?"只识别模式 · 检查行军 x/N":resuming?"继续当前跟车流程":"开始检查实际行军空位");cycle();
     }
     void showBubble() {
         if(destroyed)return;
@@ -418,7 +429,7 @@ public final class BearService extends AccessibilityService {
                             if(referenceUsed&&!config.marchReady())throw new IllegalStateException("地图布局保存失败，请手动取样");
                             config.markMapVerified(app,w,h,result.marchUsed);
                             checkingMap=false;manualMapFallback=false;captureMode="";config.p.edit().putBoolean("dry",false).apply();
-                            setStatus(result.marchHidden?"已连接真实地图 · 未显示行军栏，运行时可直接尝试加入":"已连接游戏 · 实际读到 "+result.marchUsed+"/6，可开始跟车");
+                            setStatus(result.marchHidden?"已连接真实地图 · 未显示行军栏，运行时可直接尝试加入":"已连接游戏 · 实际读到 "+MarchCount.format(result.marchUsed,result.marchCapacity)+"，可开始跟车");
                             if(startAfterMapCheck){
                                 startAfterMapCheck=false;
                                 main.postDelayed(()->{if(token==generation&&!destroyed)start();},250);
@@ -427,7 +438,7 @@ public final class BearService extends AccessibilityService {
                         return;
                     }
                     if(attempt>=3){finishMapCheck("未确认真实行军数字。请显示野外地图的行军栏后重试，或手动框选",true);return;}
-                    setStatus(result.marchHidden?"已识别地图，无行军栏，正在再次确认…":result.map&&result.marchUsed>=0?"实际读到 "+result.marchUsed+"/6，正在再次确认…":"正在识别真实游戏地图…");
+                    setStatus(result.marchHidden?"已识别地图，无行军栏，正在再次确认…":result.map&&result.marchUsed>=0?"实际读到 "+MarchCount.format(result.marchUsed,result.marchCapacity)+"，正在再次确认…":"正在识别真实游戏地图…");
                     main.postDelayed(()->readMapFrame(token,app,check,attempt+1),900);
                 });
             },bitmap::recycle);
@@ -588,7 +599,10 @@ public final class BearService extends AccessibilityService {
                     flow.complete(true,SystemClock.elapsedRealtime());
                     if(config.p.getInt("nextPreset",0)!=flow.nextPreset)config.p.edit().putInt("nextPreset",flow.nextPreset).apply();
                     if(!flow.running&&flow.expired(SystemClock.elapsedRealtime()))pause("已达到本次运行时长");
-                    else if(!ok)pause("触控被打断，已暂停；未确认上车");else main.postDelayed(tick,850);
+                    // Capture as soon as the flow's own settle window (550/700 ms) ends,
+                    // not after a fixed 850 ms that adds idle time to every click.
+                    else if(!ok)pause("触控被打断，已暂停；未确认上车");
+                    else main.postDelayed(tick,Math.max(200,Math.min(850,flow.settleMillis(SystemClock.elapsedRealtime())+40)));
                 }
             },main);
             if(!accepted){gestureGate.cancel();pause("系统未接受触控操作，已暂停");}
@@ -627,7 +641,7 @@ public final class BearService extends AccessibilityService {
                 instruction.setText(step[0]==0?"1 / 2  框选一行巨熊头像或固定标记，避开玩家名与倒计时；随后尝试自动找绿色＋":"2 / 2  点选这个巨熊队列同一行的绿色加入按钮");
                 selection.mode(step[0]==1);
             }else if(mode.equals("march")){
-                instruction.setText(step[0]==0?"1 / 2  只框选地图左侧固定的“行军”文字，不要包含数字":"2 / 2  只框选完整的 x/6 数字，如 5/6，稍留边距；不要包含“行军”文字");selection.mode(false);
+                instruction.setText(step[0]==0?"1 / 2  只框选地图左侧固定的“行军”文字，不要包含数字":"2 / 2  只框选完整的 x/N 数字，如 5/6 或 2/5，稍留边距；不要包含“行军”文字");selection.mode(false);
             }else{
                 instruction.setText(mode.equals("preset")?"点选顶部对应预设的白色旗帜中心；请保持编队栏在最左端。会同时保存旗帜样本。":"框选“"+captureLabel(mode,slot)+"”的固定文字或图标，避开数字、倒计时和角标");
                 selection.mode(mode.equals("preset"));
@@ -643,7 +657,7 @@ public final class BearService extends AccessibilityService {
                 }
                 if(mode.equals("march")){
                     Rect count=selection.rect();validateCrop(bitmap,count);
-                    if(count.width()>bitmap.getWidth()*.25||count.height()>bitmap.getHeight()*.1)throw new IllegalArgumentException("数字区域过大，请只框选 x/6");
+                    if(count.width()>bitmap.getWidth()*.25||count.height()>bitmap.getHeight()*.1)throw new IllegalArgumentException("数字区域过大，请只框选 x/N 数字");
                     config.saveCrop("march_anchor",bitmap,bearSample[0]);
                     config.p.edit().putInt("countLeft",count.left).putInt("countTop",count.top).putInt("countRight",count.right).putInt("countBottom",count.bottom).apply();
                     config.p.edit().putBoolean("mapVerified",false).apply();

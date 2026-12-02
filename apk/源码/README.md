@@ -4,9 +4,17 @@ JDK 17、Gradle 8.9、Android SDK 35 extension 15、Build Tools 35.0.0。设置 
 
 构建：`gradlew.bat :app:testEngine :app:assembleRelease :app:lintRelease`。
 
-将 app/build/outputs/apk/release/app-release.apk 复制到上一级，命名为 无尽冬日助手-2.1.18.apk。
+全部验证通过后，将 app/build/outputs/apk/release/app-release.apk 复制到上一级，命名为 无尽冬日助手-2.1.23.apk。
 
-检查成品使用 `python tools/verify_android_package.py ../无尽冬日助手-2.1.18.apk --version 2.1.18`。
+检查成品使用 `python tools/verify_android_package.py ../无尽冬日助手-2.1.23.apk --version 2.1.23`。另用 Android Build Tools 的 `apksigner verify --print-certs` 与 `zipalign -c -P 16 -v 4` 校验签名及对齐；任何回归或成品校验失败均应停止交付。此脚本的素材和文案检查不能替代流程回归或手机实测。
+
+### 主动流程恢复与行军标题联合验证（2.1.23）
+
+仅主动模式切换任务时也先处理上个活动的返回导航；集结时间弹窗持续未出现时，15 秒有效观察后明确暂停提示，不重复盲点。“特殊”识别不确定、截图过期或暂停继续会中断缺失证据窗口，保留已提交队伍的占用。
+
+行军面板从本帧标题候选与右侧合法 x/N 联合定位，过滤“增加行军队列”等同字干扰，打熊和狩猎入口共用。候选核对使用本地像素读取器，不逐个发起 ML Kit。若多个计数冲突，保持未知。回归证据与测试限制见项目根目录 `打熊识别优化记录.md` 第十二轮；未宣称小米／华为真机整场通过。
+
+可用 `python -B tools/run_march_pair_replay.py --help` 查看可重复的配对回放参数。提供 JDK、OpenCV JAR／原生库、布局文件、两张私人原图（6/6 和 2/5）及 E 盘输出目录；可选 `--apk` 从指定安装包读取素材。脚本在输出目录编译桌面适配器并保存日志，失败返回非零。它验证生产识别源码及包内素材，不执行 Android DEX、ML Kit 或手机手势。
 
 ### 完整行军数字与展开避让（2.1.18）
 

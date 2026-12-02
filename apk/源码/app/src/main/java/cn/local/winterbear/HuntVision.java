@@ -24,12 +24,13 @@ final class HuntVision implements AutoCloseable {
     private final Numbers numbers;
     private final FeedbackVision feedback;
     private final HuntGlyphs glyphs;
+    private final MarchCounterVision marchDigits;
     private final Config config;
     private static final Pattern INTEGER=Pattern.compile("^[0-9]{1,5}$");
     HuntVision(FeedbackVision.Assets assets,Numbers numbers){this(assets,numbers,null);}
     HuntVision(Config config,Numbers numbers){this(config.assets(),numbers,config);}
     private HuntVision(FeedbackVision.Assets assets,Numbers numbers,Config config){
-        this.numbers=numbers;this.config=config;feedback=new FeedbackVision(assets);glyphs=new HuntGlyphs(assets);
+        this.numbers=numbers;this.config=config;feedback=new FeedbackVision(assets);glyphs=new HuntGlyphs(assets);marchDigits=new MarchCounterVision(assets);
         String[] names={"back","level_label","map_search","map_city","search","tab_beast","tab_giant","selection","level_minus","level_plus","rally_action","attack_action","rally_title","rally_start","formation","deploy","deploy_button","march","queue_title","queue_idle","queue_field","queue_hide","queue_show","energy_title","energy_label","energy_can","energy_use","energy_close","flag0","flag1","flag2","flag3","flag4","flag5"};
         for(String name:names)try(InputStream in=assets.open(name.equals("deploy_button")?"reference/deploy.png":(name.equals("back")?"reference/":"hunt/")+name+".png")){
             Bitmap b=BitmapFactory.decodeStream(in);Mat rgba=new Mat(),gray=new Mat();
@@ -145,13 +146,13 @@ final class HuntVision implements AutoCloseable {
         int rows=(int)Math.round(image.getHeight()*540.0/image.getWidth());
         Mat rgba=new Mat(),small=new Mat(),gray=new Mat();
         try{Utils.bitmapToMat(image,rgba);Imgproc.resize(rgba,small,new Size(540,rows),0,0,Imgproc.INTER_AREA);Imgproc.cvtColor(small,gray,Imgproc.COLOR_RGBA2GRAY);
-            FieldMap map=fieldMap(gray,small,rows,true);
+            FieldMap map=fieldMap(image,gray,small,rows,true);
             return map==null?null:map.panel;}
         finally{rgba.release();small.release();gray.release();}
     }
     /** Reuses the frame's already-normalized 540-wide maps; no second bitmap decode. */
-    MarchPanel mapPanel(Mat small,Mat gray,int rows){
-        FieldMap map=fieldMap(gray,small,rows,true);
+    MarchPanel mapPanel(Bitmap image,Mat small,Mat gray,int rows){
+        FieldMap map=fieldMap(image,gray,small,rows,true);
         return map==null?null:map.panel;
     }
     Frame observe(Bitmap image,Mode mode){return observe(image,mode,false,false);}
@@ -166,7 +167,7 @@ final class HuntVision implements AutoCloseable {
             // before searching every modal/page pyramid. The opaque bottom bar's
             // color rejects dimmed dialog backdrops. The translucent search icon
             // uses shape, since the moving terrain changes its background color.
-            FieldMap map=fieldMap(gray,small,rows,!navigation);
+            FieldMap map=fieldMap(image,gray,small,rows,!navigation);
             if(map!=null){
                 f.page=Page.MAP;point(f,Kind.OPEN,map.search,s);
                 if(!navigation){
@@ -330,26 +331,28 @@ final class HuntVision implements AutoCloseable {
         final Point search;final MarchPanel panel;
         FieldMap(Point search,MarchPanel panel){this.search=search;this.panel=panel;}
     }
-    private FieldMap fieldMap(Mat gray,Mat rgba,int rows,boolean needPanel){
+    private FieldMap fieldMap(Bitmap image,Mat gray,Mat rgba,int rows,boolean needPanel){
         Mat rgb=new Mat();
         try{
             Imgproc.cvtColor(rgba,rgb,Imgproc.COLOR_RGBA2RGB);
             Point city=mapControl(gray,rgb,"map_city",new org.opencv.core.Rect(390,rows*2/3,150,rows-rows*2/3));
-            Point entry;
+            Point entry;MarchPanel panel=null;
             if(city==null){
                 entry=mapControl(gray,rgb,"map_search",new org.opencv.core.Rect(0,rows/2,120,rows/2-100));
-                if(entry==null || hit(gray,"march",0,100,180,rows/2,.88)==null)return null;
+                if(entry==null)return null;
+                panel=locateMarchPanel(image,gray,rgba);
+                if(!panel.hasCount() && hit(gray,"march",0,0,gray.cols()/3,rows*2/3,.88)==null)return null;
             }else{
                 entry=unique(gray,"map_search",0,rows/2,120,rows-100);
                 if(entry==null){
                     // A large open roster can cover search. Its own title and close handle
                     // plus the undimmed city button identify the map. Close it before search.
-                    MarchPanel drawer=locateMarchPanel(gray,rgba);
+                    MarchPanel drawer=locateMarchPanel(image,gray,rgba);
                     return drawer.drawer && drawer.drawerHandle!=null?new FieldMap(null,drawer):null;
                 }
                 if(city.x-entry.x<=300 || city.y-entry.y<=150 || city.y-entry.y>=450)return null;
             }
-            return new FieldMap(entry,needPanel?locateMarchPanel(gray,rgba):null);
+            return new FieldMap(entry,needPanel?(panel==null?locateMarchPanel(image,gray,rgba):panel):null);
         }finally{rgb.release();}
     }
     private Point mapControl(Mat gray,Mat rgb,String name,org.opencv.core.Rect area){
@@ -357,10 +360,58 @@ final class HuntVision implements AutoCloseable {
                 m->VisualLocator.sameColor(rgb,mapColors.get(name),m,25));
         return found.size()==1?VisualAnchor.from(found.get(0),templates.get(name)):null;
     }
-    private MarchPanel locateMarchPanel(Mat gray,Mat rgba){
-        Point heading=hit(gray,"march",0,100,180,gray.rows()/2,.72);
+    private MarchPanel locateMarchPanel(Bitmap image,Mat gray,Mat rgba){
+        Mat label=templates.get("march");
+        if(label==null || label.empty())return MarchPanel.uncertain();
+        org.opencv.core.Rect area=new org.opencv.core.Rect(0,0,gray.cols()/3,gray.rows()*2/3);
+        // "增加行军队列" contains the same word as the heading. Rank complete
+        // heading + x/N pairs, never just the strongest occurrence of that word.
+        java.util.List<VisualLocator.Match> initial=VisualLocator.find(gray,label,area,.72,8,true);
+        Point heading=initial.isEmpty()?null:VisualAnchor.from(initial.get(0),label);
         MarchPanel drawer=locateDrawer(gray,rgba,heading);
         if(drawer!=null)return drawer;
+        java.util.Map<String,MarchPanel> checked=new HashMap<>();
+        Point[] fallbackHeading={heading};
+        java.util.function.Function<VisualLocator.Match,MarchPanel> verify=m->{
+            Point anchor=VisualAnchor.from(m,label);MarchPanel candidate=new MarchPanel(anchor,0);
+            if(fallbackHeading[0]==null)fallbackHeading[0]=anchor;
+            Rect region=candidate.counter(image,image.getWidth()/540.0);
+            String key=region.left+","+region.top+","+region.right+","+region.bottom;
+            if(checked.containsKey(key))return checked.get(key);
+            if(checked.size()>=24)return null;
+            // Only the lightweight pixel counter runs per candidate. ML Kit is
+            // reserved for a single unambiguous heading after this search.
+            int[] count=marchDigits.readPair(image,region);
+            MarchPanel result=count==null?null:new MarchPanel(anchor,count[0],count[1]);
+            checked.put(key,result);return result;
+        };
+        MarchPanel selected=null;
+        for(VisualLocator.Match m:initial){
+            MarchPanel candidate=verify.apply(m);if(candidate==null)continue;
+            if(selected!=null && (selected.used!=candidate.used || selected.capacity!=candidate.capacity))return MarchPanel.uncertain();
+            if(selected==null)selected=candidate;
+        }
+        if(selected!=null)return selected;
+        // Discover a changed render size only when the original-size candidates
+        // did not yield a complete counter. The callback does no OCR/network work.
+        java.util.List<VisualLocator.Match> adaptive=VisualLocator.findAdaptive(gray,label,area,.72,1,true,
+                m->verify.apply(m)!=null,initial);
+        if(!adaptive.isEmpty()){
+            VisualLocator.Match seed=adaptive.get(0);selected=verify.apply(seed);
+            Mat scaled=new Mat();
+            try{
+                Imgproc.resize(label,scaled,new Size(seed.width,seed.height),0,0,seed.width<label.cols()?Imgproc.INTER_AREA:Imgproc.INTER_CUBIC);
+                for(VisualLocator.Match m:VisualLocator.find(gray,scaled,area,.72,8,true)){
+                    MarchPanel candidate=verify.apply(m);if(candidate==null)continue;
+                    if(selected.used!=candidate.used || selected.capacity!=candidate.capacity)return MarchPanel.uncertain();
+                }
+            }finally{scaled.release();}
+            return selected;
+        }
+        // Preserve one OCR fallback for genuinely unclear digits. Multiple
+        // headings without a valid pair are ambiguous, not an empty march list.
+        if(initial.size()>1)return MarchPanel.uncertain();
+        heading=fallbackHeading[0];
         return heading==null?MarchPanel.fromRows(rgba):new MarchPanel(heading,0);
     }
 
@@ -397,10 +448,11 @@ final class HuntVision implements AutoCloseable {
         Mat rgba=new Mat(),small=new Mat();
         try{
             Utils.bitmapToMat(image,rgba);Imgproc.resize(rgba,small,gray.size(),0,0,Imgproc.INTER_AREA);
-            readMarchPanel(image,scale,gray,locateMarchPanel(gray,small),f);
+            readMarchPanel(image,scale,gray,locateMarchPanel(image,gray,small),f);
         }finally{rgba.release();small.release();}
     }
     private void readMarchPanel(Bitmap image,double scale,Mat gray,MarchPanel panel,Frame f){
+        if(panel.countConflict)return;
         if(panel.drawer){
             f.queueDrawer=true;
             point(f,Kind.HIDE_QUEUE,panel.drawerHandle,scale);
@@ -409,7 +461,9 @@ final class HuntVision implements AutoCloseable {
         }
         Point march=panel.anchor;
         if(march!=null){
-            f.used=panel.checkedCount(MarchCount.fromLines(numbers.text(image,panel.counter(image,scale))));
+            int[] count=panel.hasCount()?new int[]{panel.used,panel.capacity}:MarchCount.pairFromLines(numbers.text(image,panel.counter(image,scale)));
+            f.used=panel.checkedCount(count==null?-1:count[0]);
+            if(f.used>=0)f.capacity=count[1];
             f.marches=compactRows(image,scale,gray,march,f.used);
         }
         else{
