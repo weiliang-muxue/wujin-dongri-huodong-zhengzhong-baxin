@@ -4,13 +4,21 @@ JDK 17、Gradle 8.9、Android SDK 35 extension 15、Build Tools 35.0.0。设置 
 
 构建：`gradlew.bat :app:testEngine :app:assembleRelease :app:lintRelease`。
 
-全部验证通过后，将 app/build/outputs/apk/release/app-release.apk 复制到上一级，命名为 无尽冬日助手-2.1.26.apk。
+全部验证通过后，将 app/build/outputs/apk/release/app-release.apk 复制到上一级，命名为 无尽冬日助手-2.1.27.apk。
 
-检查成品使用 `python tools/verify_android_package.py ../无尽冬日助手-2.1.26.apk --version 2.1.26`。另用 Android Build Tools 的 `apksigner verify --print-certs` 与 `zipalign -c -P 16 -v 4` 校验签名及对齐。任何回归或成品校验失败均应停止交付。此脚本的素材和文案检查不能替代流程回归或手机实测。
+检查成品使用 `python tools/verify_android_package.py ../无尽冬日助手-2.1.27.apk --version 2.1.27`。另用 Android Build Tools 的 `apksigner verify --print-certs` 与 `zipalign -c -P 16 -v 4` 校验签名及对齐。任何回归或成品校验失败均应停止交付。此脚本的素材和文案检查不能替代流程回归或手机实测。
 
-### 2.1.26 主动队和地图坐标
+### 2.1.27 在可见地图查找白熊
 
-PresetOrder.firstSixFollowers 跳过主动编号，默认补足六支跟车队。存档仅在首次升级且符合旧版默认组合时补第七队。Matcher 按当帧前六面旗帜的位置核对第七面旗帜。RallyRoute 通过底部地图坐标和实际拖动后的坐标差来估算移动方向，RallyWords 核对陷阱和按钮文字。主动集结不再读取手动框选的坐标及按钮图。RallyRouteTest 覆盖模拟地图移动和设置异常，BearClientReplayCheck 覆盖第七面旗帜和遮挡。实测限制见项目根目录的第十五轮记录。
+打熊设置页和悬浮窗共用编队选择。默认第 1 队主动时第 2–7 队跟车。把熊和脚下围栏移到可见位置，松手后点「开始」。可用「试识别」查看白熊识别状态。
+
+TrapBearVision 复用已缩放的地图灰度帧，按多种尺寸查找围栏和对应的白熊姿态。只有一个候选且两帧位置与大小稳定时，MarchFlow 才用新帧的结果打开陷阱。RallyWords 仍核对陷阱名称、集结按钮和发起窗口。旧地图坐标不会再用于定位。
+
+桌面回放入口为 TrapBearReplayCheck。参数依次为 OpenCV 动态库、资源目录、布局属性文件、白熊截图、录屏抽帧目录。截图及录屏不随仓库提供。验证范围见项目根目录的第十六轮记录。
+
+### 2.1.26 主动队和跟车队
+
+PresetOrder.firstSixFollowers 跳过主动编号，默认补足六支跟车队。存档仅在首次升级且符合旧版默认组合时补第七队。Matcher 按当帧前六面旗帜的位置核对第七面旗帜。BearClientReplayCheck 覆盖第七面旗帜和遮挡。
 
 ### 2.1.25 选队与入口切换
 

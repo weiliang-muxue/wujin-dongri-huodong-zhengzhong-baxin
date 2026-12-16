@@ -67,7 +67,7 @@ final class BearTeamPicker extends LinearLayout {
 
     private void saveRole() {
         if (!saveImmediately) return;
-        config.saveTeams(allTeams(), leader, parallel(), config.rallyTargetX(), config.rallyTargetY());
+        config.saveTeams(allTeams(), leader, parallel());
     }
 
     boolean validateForStart() {

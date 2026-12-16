@@ -14,6 +14,16 @@ def verify(apk: Path, version: str) -> dict:
         dex = [archive.read(name) for name in archive.namelist() if name.endswith('.dex')]
         resources = archive.read('resources.arsc')
         names=archive.namelist()
+        if tuple(map(int,version.split('.'))) >= (2,1,27):
+            features=archive.read('assets/reference/trap_features.bin')
+            if features[:4]!=b'TB1\x05' or len(features)!=11127:
+                raise ValueError('Missing or damaged map bear descriptors')
+            for marker in ('让白熊和脚下围栏出现在野外地图上，停稳后自动识别。','打开白熊所在的狩猎陷阱'):
+                if not any(marker.encode('utf-8') in blob for blob in dex):
+                    raise ValueError('Missing visible bear workflow: ' + marker)
+            for obsolete in ('地图 X、Y','地图底部坐标','地图 X、Y 坐标','读取野外地图中心坐标','地图拖动范围异常'):
+                if any(obsolete.encode('utf-8') in blob for blob in dex):
+                    raise ValueError('Old coordinate navigation remains: ' + obsolete)
         for name in ('assets/feedback/deploy.png','assets/reference/bear_label.png',
                      'assets/feedback/troop_overflow_v2.png','assets/feedback/confirm_ok_v2.png'):
             if name not in names:raise ValueError('Missing bear asset: '+name)

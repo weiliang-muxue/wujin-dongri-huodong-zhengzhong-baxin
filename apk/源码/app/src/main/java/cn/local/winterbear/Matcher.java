@@ -41,6 +41,7 @@ final class Matcher implements AutoCloseable {
     private CountdownVision countdown;
     private HuntVision navigation;
     private SpecialMarchVision specialVision;
+    private TrapBearVision trapVision;
     private boolean recoverToMap;
     void recoverToMap(boolean value){recoverToMap=value;}
     Matcher(Config config) {
@@ -248,12 +249,12 @@ final class Matcher implements AutoCloseable {
             if(specialVision==null)specialVision=new SpecialMarchVision(config::openAsset);
             f.specialMarch=specialVision.read(mapGray,!panel.drawer);
         }
-        if(!mapOnly&&phase==MarchFlow.Phase.RALLY_TARGET&&f.map&&!config.dry()){
-            if(f.specialMarch==SpecialMarchState.Visibility.ABSENT){
-                stage="读取野外地图中心坐标";
-                // Bottom anchored. Exclude alliance chat and the march drawer.
-                f.mapCentre=counter.text(currentBitmap,new Rect(w*33/100,height-w*34/100,
-                        w*64/100,height-w*25/100));
+        boolean preview=config.activeRally()&&config.dry()&&phase==MarchFlow.Phase.MAP;
+        if(!mapOnly&&f.map&&(phase==MarchFlow.Phase.RALLY_TARGET||preview)){
+            if(!panel.drawer&&(config.dry()||f.specialMarch==SpecialMarchState.Visibility.ABSENT)){
+                stage="在地图中寻找白熊";
+                if(trapVision==null)trapVision=new TrapBearVision(config::openAsset);
+                trapVision.locate(mapGray,f);
             }
             return f;
         }
@@ -574,6 +575,7 @@ final class Matcher implements AutoCloseable {
         return result;
     }
     @Override public void close() {
+        if(trapVision!=null)trapVision.close();
         if(specialVision!=null)specialVision.close();
         if(navigation!=null)navigation.close();
         counter.close();currentBitmap=null;

@@ -40,9 +40,8 @@ public final class MainActivity extends Activity {
         if(service!=null)service.pause("已回到助手；游戏操作处于暂停状态");
         render();handler.removeCallbacks(refresh);handler.post(refresh);
     }
-    @Override public void onPause(){if(presets!=null)presets.saveCoordinates();presets=null;handler.removeCallbacks(refresh);super.onPause();}
+    @Override public void onPause(){presets=null;handler.removeCallbacks(refresh);super.onPause();}
     private void render(){
-        if(presets!=null)presets.saveCoordinates();
         int oldY=page==null?0:page.getScrollY();
         page=new ScrollView(this);page.setFillViewport(true);page.setBackgroundColor(Ui.BG);
         LinearLayout content=Ui.column(this);int gutter=Ui.dp(this,20);content.setPadding(gutter,gutter,gutter,gutter);
@@ -133,11 +132,11 @@ public final class MainActivity extends Activity {
         new AlertDialog.Builder(this).setTitle("使用说明与常见问题").setItems(titles,(d,which)->{
             switch(which){
                 case 0:message(titles[which],"① 手动开启无障碍服务。\n② 点“连接游戏地图”，打开真实野外地图，点悬浮窗“连接游戏”。没有行军栏也可以连接，无需手动展开。\n③ 固定的“等级1 变异巨熊”、绿色＋和前六个预设位置会自动载入，正常情况不用手动取样。\n\n选择“去游戏打熊”，回地图点开始。出征后继续留在列表加入下一队；本批空位用完、全部预设暂不可用或信息过期时才回地图。");break;
-                case 1:message(titles[which],"先在游戏里保存要用的编队，把旗帜栏滑到最左端。只跟车默认第 1–6 队。\n\n需要主动发起时，点「主动发起」选第 1 队，默认第 2–7 队跟车。填好狩猎陷阱的地图 X、Y，回野外地图点开始。点「前6」恢复六支跟车队，点「清空」只留主动队。\n\n请保持地图底部坐标可见。距离很远时可先移到陷阱附近。手动操作游戏前请先暂停。");break;
+                case 1:message(titles[which],"先在游戏里保存要用的编队，把旗帜栏滑到最左端。只跟车默认第 1–6 队。\n\n需要主动发起时，点「主动发起」选第 1 队，默认第 2–7 队跟车。点「前6」恢复六支跟车队，点「清空」只留主动队。\n\n在野外地图上让白熊和脚下围栏露出来，位置不限。松手后点「开始」。也可先点「试识别」，看到「已找到白熊」再运行。任务运行中如需手动拖图，请先暂停。");break;
                 case 2:message(titles[which],"行军 x/N：自己的普通行军数量，N 是账号已解锁的队列数（常见 6，也可能是 5 等）。x 小于 N 表示还有位置，x 等于 N 表示已满。分母按画面实际读取，不再固定为 6。\n红色 X：进入联盟集结列表的快捷入口，它本身不能证明有空队列。\n绿色＋：这一行别人的巨熊集结可以尝试加入，灰色或满队跳过。\n\n同一张地图截图可以同时找行军数和红色入口。进入列表、选编队和出征后，助手会继续自动截取新画面，不需要你逐张截图。\n\n自己的预设按选中的编号轮换。行军数只说明总空位，不能保证某个预设的英雄已返回。");break;
-                case 3:message(titles[which],"连接失败：确认是真实野外地图，不要停在相册或截图预览。正常情况不需要展开左侧队列。\n\n地图标记不匹配时，才需要在有行军栏的画面手动框选“行军”和完整 x/6。\n\n明明有巨熊但识别不到：在高级设置补录巨熊固定标记和绿色＋。预设位置不匹配时补录对应旗帜。内置布局会按本机屏幕适配；手动取样按原位置保留。\n\n已知的“士兵超出出征上限”提示会关闭后返回列表，重新点绿色＋。集结倒计时不足 10 秒或读不清会跳过；选编队时不足 10 秒会返回。出现“没时间了”提示会点取消、返回列表换队。集结满员、发车或进入详情会返回列表换队；未知弹窗不会乱点。\n\n“已提交”表示点出征后回到了列表，不保证服务器已经上车成功；不会再要求地图数字必须净增加。");break;
+                case 3:message(titles[which],"连接失败：确认是真实野外地图，不要停在相册或截图预览。正常情况不需要展开左侧队列。\n\n地图标记不匹配时，才需要在有行军栏的画面手动框选“行军”和完整 x/N。\n\n主动发起找不到白熊时，请等行军队伍和特效散开，让白熊和围栏露出来。跟车列表识别不到巨熊时，可在高级设置补录巨熊固定标记和绿色＋。预设位置不匹配时补录对应旗帜。内置布局会按本机屏幕适配；手动取样按原位置保留。\n\n已知的“士兵超出出征上限”提示会关闭后返回列表，重新点绿色＋。集结倒计时不足 10 秒或读不清会跳过；选编队时不足 10 秒会返回。出现“没时间了”提示会点取消、返回列表换队。集结满员、发车或进入详情会返回列表换队；未知弹窗不会乱点。\n\n“已提交”表示点出征后回到了列表，不保证服务器已经上车成功；不会再要求地图数字必须净增加。");break;
                 case 4:permissionHelp();break;
-                default:message(titles[which],"“检查内置测试图片”读取的是应用内固定的 5/6 图片，用来检查手机的数字识别功能。不开游戏也能运行。\n\n它不会读取当前游戏，不会绑定游戏，不会证明还有空位，也不会开启点击。\n\n首页“连接游戏地图”和“只看实时识别”读取的才是当前画面。");
+                default:message(titles[which],"“检查内置测试图片”读取的是应用内固定的 5/6 图片，用来检查手机的数字识别功能。不开游戏也能运行。\n\n它不会读取当前游戏，不会绑定游戏，不会证明还有空位，也不会开启点击。\n\n首页“连接游戏地图”和“试识别”读取的才是当前画面。");
             }
         }).setNegativeButton("关闭",null).show();
     }

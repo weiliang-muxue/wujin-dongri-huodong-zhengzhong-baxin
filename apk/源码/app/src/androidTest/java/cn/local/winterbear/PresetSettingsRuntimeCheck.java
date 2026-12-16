@@ -44,10 +44,13 @@ public final class PresetSettingsRuntimeCheck {
             require(config.presetSelection()==127 && preferences.getInt("nextPreset",-1)==1,"Old 1+5 default not upgraded");
             config.markMapVerified("test.client",1152,2376,6);
             require(config.automaticError()==null,"1+6 requires manual sampling: "+config.automaticError());
-            config.saveTeams(63,1,true,582,704);
+            config.saveTeams(127,1,true);
+            require(!preferences.contains("rallyTargetX") && !preferences.contains("rallyTargetY"),"Legacy coordinates retained");
+            require(config.automaticError()==null,"Cannot start without coordinates");
+            config.saveTeams(63,1,true);
             config.migrateTeamDefaults();
             require(config.presetSelection()==63,"Manual deselection overwritten");
-            System.out.println("ANDROID PRESET SETTINGS PASS: 71 cases; legacy switches, selection, map import, resize and 1+6 without manual samples");
+            System.out.println("ANDROID PRESET SETTINGS PASS: 73 cases; legacy switches, selection, map import, resize and 1+6 without manual samples");
         }catch(Throwable error){error.printStackTrace(System.out);System.exit(1);}
     }
 }

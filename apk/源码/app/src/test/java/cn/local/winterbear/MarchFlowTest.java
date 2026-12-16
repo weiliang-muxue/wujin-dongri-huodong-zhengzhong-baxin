@@ -378,12 +378,32 @@ public class MarchFlowTest {
     @Test public void overflowPopupBeforeSendIsDismissed(){MarchFlow f=flow();enter(f,4);f.next(list(),3000);f.complete(true,3100);f.next(deploy(),4400);f.complete(true,4500);assertEquals(Kind.NAVIGATE,f.next(overflow(),5300).kind);assertEquals(0,f.submitted);}
     @Test public void recordedOverflowReturnsToListBeforeFreshJoin(){MarchFlow f=flow();enter(f,5);f.next(list(),3000);f.complete(true,3100);f.next(deploy(),4400);f.complete(true,4500);f.next(deploy(),5300);f.complete(true,5400);BearFlow.Frame e=new BearFlow.Frame();e.troopOverflow=true;e.dialogOkX=550;e.dialogOkY=1500;assertEquals(550,f.next(e,6700).x);f.complete(true,6800);assertEquals(Kind.BACK,f.next(deploy(),8100).kind);f.complete(true,8200);assertEquals(Kind.JOIN,f.next(list(),9500).kind);f.complete(true,9600);assertEquals(100,f.next(deploy(),10900).x);assertEquals(0,f.submitted);}
     static BearFlow.Frame oldTaskPage(){BearFlow.Frame f=new BearFlow.Frame();f.navigationBack=true;f.backX=30;f.backY=400;return f;}
-    static BearFlow.Frame proactiveTarget(){BearFlow.Frame f=map(6);f.rallyTargetText="582,704";f.rallyButtonX=320;f.rallyButtonY=610;return f;}
+    static BearFlow.Frame bearAt(int used,int x,int y){
+        BearFlow.Frame f=map(used);
+        f.screenWidth=1080;f.screenHeight=2400;f.worldMapChrome=true;
+        f.bearX=x;f.bearY=y;f.bearSize=200;return f;
+    }
+    static BearFlow.Frame proactiveTarget(){return bearAt(6,320,910);}
+    static BearFlow.Frame trapCard(){
+        BearFlow.Frame f=new BearFlow.Frame();
+        f.trapCard=true;f.rallyButtonX=320;f.rallyButtonY=610;return f;
+    }
     static BearFlow.Frame rallyDialog(){BearFlow.Frame f=new BearFlow.Frame();f.rallyStartX=410;f.rallyStartY=820;return f;}
-    static MarchFlow proactive(boolean parallel){MarchFlow f=flow();if(parallel)f.startParallel(1000,"582,704",2);else f.startRally(1000,"582,704",2);return f;}
-    static void openRallyDialog(MarchFlow f){
-        if(f.parallel){f.next(proactiveTarget(),1200);f.next(proactiveTarget(),1900);}
-        assertEquals(Kind.JOIN,f.next(proactiveTarget(),2600).kind);f.complete(true,2700);
+    static MarchFlow proactive(boolean parallel){MarchFlow f=flow();if(parallel)f.startParallel(1000,2);else f.startRally(1000,2);return f;}
+    static void openRallyDialog(MarchFlow f){openRallyDialog(f,6);}
+    static void openRallyDialog(MarchFlow f,int used){
+        BearFlow.Frame target=bearAt(used,320,910);
+        if(f.parallel){
+            assertEquals(Kind.WAIT,f.next(target,1000).kind);
+            assertEquals(Kind.WAIT,f.next(target,1500).kind);
+        }
+        assertEquals(MarchFlow.Phase.RALLY_TARGET,f.phase);
+        assertEquals(Kind.WAIT,f.next(target,1600).kind);
+        BearFlow.Decision open=f.next(target,1850);
+        assertEquals(Kind.NAVIGATE,open.kind);assertEquals(320,open.x);assertEquals(910,open.y);
+        f.complete(true,1900);
+        assertEquals(MarchFlow.Phase.RALLY_CARD,f.phase);
+        assertEquals(Kind.JOIN,f.next(trapCard(),2600).kind);f.complete(true,2700);
         assertEquals(MarchFlow.Phase.RALLY_DIALOG,f.phase);
     }
     @Test public void activeOnlySwitchReturnsThroughTwoOldPagesThenResumesItsTarget(){
@@ -393,16 +413,16 @@ public class MarchFlowTest {
         assertEquals(Kind.BACK,f.next(oldTaskPage(),2300).kind);f.complete(true,2400);
         assertEquals(Kind.WAIT,f.next(proactiveTarget(),3400).kind);
         assertEquals(MarchFlow.Phase.RALLY_TARGET,f.phase);
-        assertEquals(Kind.JOIN,f.next(proactiveTarget(),4200).kind);assertEquals(0,f.submitted);
+        assertEquals(Kind.WAIT,f.next(proactiveTarget(),4200).kind);assertEquals(Kind.NAVIGATE,f.next(proactiveTarget(),4500).kind);assertEquals(0,f.submitted);
     }
     @Test public void activeOnlyRecoveryHonorsStaleFramesAndManualPause(){
         MarchFlow f=proactive(false);BearFlow.Frame stale=oldTaskPage();stale.ageMillis=5000;
         assertEquals(Kind.WAIT,f.next(stale,1200).kind);assertFalse(f.pending());
         assertEquals(Kind.BACK,f.next(oldTaskPage(),2200).kind);f.complete(true,2300);
-        f.suspend(2600,false);assertTrue(f.canResumeTask(4000,true,false,"582,704",2));f.resume(4000);
+        f.suspend(2600,false);assertTrue(f.canResumeTask(4000,true,false,2));f.resume(4000);
         assertEquals(Kind.BACK,f.next(oldTaskPage(),4100).kind);f.complete(true,4200);
         assertEquals(Kind.WAIT,f.next(proactiveTarget(),5200).kind);
-        assertEquals(MarchFlow.Phase.RALLY_TARGET,f.phase);assertEquals(Kind.JOIN,f.next(proactiveTarget(),6000).kind);
+        assertEquals(MarchFlow.Phase.RALLY_TARGET,f.phase);assertEquals(Kind.WAIT,f.next(proactiveTarget(),6000).kind);assertEquals(Kind.NAVIGATE,f.next(proactiveTarget(),6300).kind);
     }
     @Test public void activeOnlyRecoveryKeepsTheCommonBackAttemptLimit(){
         MarchFlow f=proactive(false);
@@ -478,89 +498,64 @@ public class MarchFlowTest {
         assertEquals(Kind.WAIT,f.next(proactiveTarget(),11800).kind);
         f.suspend(12000,false);f.resume(12600);
         assertEquals(Kind.WAIT,f.next(proactiveTarget(),12900).kind);assertFalse(f.pending());
-        assertEquals(Kind.JOIN,f.next(proactiveTarget(),13700).kind);
+        assertEquals(Kind.WAIT,f.next(proactiveTarget(),13700).kind);assertEquals(Kind.NAVIGATE,f.next(proactiveTarget(),14000).kind);
     }
     @Test public void activeRallyWaitsForSpecialMarchThenItsConfirmedDisappearance(){
-        MarchFlow f=flow();f.dry=false;f.start(1000);f.startRally(1000,"582,704",2);
-        BearFlow.Frame target=map(5);target.rallyTargetText="坐标(582,704)";target.rallyButtonX=320;target.rallyButtonY=610;
-        BearFlow.Decision join=f.next(target,1200);assertEquals(Kind.JOIN,join.kind);assertEquals(320,join.x);assertEquals(610,join.y);f.complete(true,1300);
-        assertEquals(MarchFlow.Phase.RALLY_DIALOG,f.phase);
-        BearFlow.Frame dialog=new BearFlow.Frame();dialog.rallyStartX=410;dialog.rallyStartY=820;
-        BearFlow.Decision start=f.next(dialog,2300);assertEquals(Kind.NAVIGATE,start.kind);assertEquals(410,start.x);f.complete(true,2400);
-        assertEquals(MarchFlow.Phase.RALLY_FORMATION,f.phase);
-        BearFlow.Frame form=deploy(1);form.presetX[1]=240;form.presetY[1]=330;
-        BearFlow.Decision choose=f.next(form,3400);assertEquals(Kind.PRESET,choose.kind);assertEquals(240,choose.x);f.complete(true,3500);
-        BearFlow.Decision deploy=f.next(form,4400);assertEquals(Kind.DEPLOY,deploy.kind);f.complete(true,4500);
-        assertEquals(MarchFlow.Phase.RALLY_VERIFY,f.phase);
-        BearFlow.Decision again=f.next(map(6),5500);
-        assertEquals(Kind.WAIT,again.kind);assertEquals(MarchFlow.Phase.RALLY_TARGET,f.phase);
+        MarchFlow f=submittedProactive();
+        assertEquals(MarchFlow.Phase.RALLY_TARGET,f.phase);
         assertEquals(1,f.submitted);assertTrue(f.activeRally);
-        BearFlow.Frame nextTarget=map(5);nextTarget.rallyTargetText="(582,704)";nextTarget.rallyButtonX=320;nextTarget.rallyButtonY=610;
+        BearFlow.Frame nextTarget=bearAt(5,190,1000);
         // Ordinary march counts do not show the active team. A pre-appearance
         // empty frame must not release the just-submitted special march.
-        assertEquals(Kind.WAIT,f.next(nextTarget,9000).kind);
+        assertEquals(Kind.WAIT,f.next(nextTarget,10200).kind);
         nextTarget.specialMarch=SpecialMarchState.Visibility.PRESENT;
-        assertEquals(Kind.WAIT,f.next(nextTarget,9700).kind);
+        assertEquals(Kind.WAIT,f.next(nextTarget,10900).kind);
         nextTarget.specialMarch=SpecialMarchState.Visibility.ABSENT;
-        assertEquals(Kind.WAIT,f.next(nextTarget,10400).kind);
-        assertEquals(Kind.JOIN,f.next(nextTarget,11100).kind);
+        assertEquals(Kind.WAIT,f.next(nextTarget,11600).kind);
+        assertEquals(Kind.WAIT,f.next(nextTarget,12300).kind);
+        assertEquals(Kind.NAVIGATE,f.next(nextTarget,12600).kind);
     }
-    @Test public void activeRallyRejectsGenericMarkerWithoutCoordinate(){
-        MarchFlow f=flow();f.dry=false;f.start(1000);f.startRally(1000,"582,704",1);
+    @Test public void activeRallyRejectsGenericButtonWithoutBear(){
+        MarchFlow f=flow();f.dry=false;f.start(1000);f.startRally(1000,1);
         BearFlow.Frame target=map(5);target.trapCard=true;target.rallyButtonX=300;target.rallyButtonY=600;
         assertEquals(Kind.WAIT,f.next(target,1200).kind);
         assertFalse(f.pending());
     }
     @Test public void activeRallyNeedsVisibleDeployButtonAfterPresetConfirmation(){
-        MarchFlow f=flow();f.startRally(1000,"582,704",2);
-        BearFlow.Frame target=map(6);target.rallyTargetText="582,704";target.rallyButtonX=320;target.rallyButtonY=610;
-        assertEquals(Kind.JOIN,f.next(target,1200).kind);f.complete(true,1300);
-        BearFlow.Frame dialog=new BearFlow.Frame();dialog.rallyStartX=410;dialog.rallyStartY=820;
-        assertEquals(Kind.NAVIGATE,f.next(dialog,2300).kind);f.complete(true,2400);
-        assertEquals(Kind.PRESET,f.next(deploy(1),3400).kind);f.complete(true,3500);
+        MarchFlow f=proactive(false);openRallyDialog(f);
+        assertEquals(Kind.NAVIGATE,f.next(rallyDialog(),3500).kind);f.complete(true,3600);
+        assertEquals(Kind.PRESET,f.next(deploy(1),4500).kind);f.complete(true,4600);
         BearFlow.Frame form=deploy(1);form.deploy=false;form.deployX=form.deployY=0;
-        assertEquals(Kind.WAIT,f.next(form,4400).kind);assertFalse(f.pending());
-        assertEquals(Kind.DEPLOY,f.next(deploy(1),5500).kind);
+        assertEquals(Kind.WAIT,f.next(form,5500).kind);assertFalse(f.pending());
+        assertEquals(Kind.DEPLOY,f.next(deploy(1),6600).kind);
     }
-    @Test public void explicitWrongCoordinatesCannotBeOverriddenByGenericMarker(){
-        MarchFlow f=flow();f.startRally(1000,"582,704",2);
-        BearFlow.Frame target=map(6);target.rallyTargetText="582,705";target.trapCard=true;
+    @Test public void ambiguousBearCannotBeOverriddenByGenericMarker(){
+        MarchFlow f=proactive(false);
+        BearFlow.Frame target=proactiveTarget();target.bearAmbiguous=true;target.trapCard=true;
         target.rallyButtonX=320;target.rallyButtonY=610;
-        assertEquals(Kind.WAIT,f.next(target,1200).kind);assertFalse(f.pending());
+        assertEquals(Kind.WAIT,f.next(target,1200).kind);
+        assertEquals(Kind.WAIT,f.next(target,1800).kind);assertFalse(f.pending());
     }
     @Test public void parallelRallyHasItsOwnSlotEvenWhenSixFollowSlotsAreFull(){
-        MarchFlow f=flow();f.startParallel(1000,"582,704",2);
-        BearFlow.Frame target=map(6);target.rallyTargetText="582,704";target.rallyButtonX=320;target.rallyButtonY=610;
-        assertEquals(Kind.WAIT,f.next(target,1200).kind);
-        assertEquals(Kind.WAIT,f.next(target,1900).kind);
-        assertEquals(MarchFlow.Phase.RALLY_TARGET,f.phase);
-        assertEquals(Kind.JOIN,f.next(target,2600).kind);
+        openRallyDialog(proactive(true),6);
     }
-    @Test public void sameRallyTaskCanResumeButChangedTargetTeamOrModeCannot(){
-        MarchFlow f=flow();f.startParallel(1000,"582,704",2);
-        BearFlow.Frame target=map(6);target.rallyTargetText="582,704";target.rallyButtonX=320;target.rallyButtonY=610;
-        f.next(target,1200);f.next(target,1900);f.next(target,2600);f.complete(true,2700);
+    @Test public void sameRallyTaskCanResumeButChangedTeamOrModeCannot(){
+        MarchFlow f=proactive(true);openRallyDialog(f);
         f.suspend(3000,false);
         // This is the effective follow selection reapplied by BearService.start.
         f.setPresets(PresetOrder.ALL&~(1<<1));
-        assertTrue(f.canResumeTask(4000,true,true,"(582,704)",2));
-        assertFalse(f.canResumeTask(4000,true,true,"582,705",2));
-        assertFalse(f.canResumeTask(4000,true,true,"582,704",3));
-        assertFalse(f.canResumeTask(4000,true,false,"582,704",2));
-        assertFalse(f.canResumeTask(4000,false,false,"582,704",2));
+        assertTrue(f.canResumeTask(4000,true,true,2));
+        assertFalse(f.canResumeTask(4000,true,true,3));
+        assertFalse(f.canResumeTask(4000,true,false,2));
+        assertFalse(f.canResumeTask(4000,false,false,2));
         f.resume(4000);assertEquals(MarchFlow.Phase.RALLY_DIALOG,f.phase);
         BearFlow.Frame dialog=new BearFlow.Frame();dialog.rallyStartX=410;dialog.rallyStartY=820;
         assertEquals(Kind.NAVIGATE,f.next(dialog,4100).kind);
     }
     @Test public void parallelModeReservesTeamAndContinuesJoiningAfterRally(){
-        MarchFlow f=flow();f.dry=false;f.startParallel(1000,"582,704",2);
+        MarchFlow f=flow();f.dry=false;f.startParallel(1000,2);
         assertFalse(f.enabled[1]);
-        BearFlow.Frame target=map(3);target.rallyTargetText="(582,704)";target.rallyButtonX=320;target.rallyButtonY=610;
-        assertEquals(Kind.WAIT,f.next(target,1200).kind);
-        assertEquals(Kind.WAIT,f.next(target,1900).kind);
-        assertEquals(MarchFlow.Phase.RALLY_TARGET,f.phase);
-        BearFlow.Decision join=f.next(target,2600);assertEquals(Kind.JOIN,join.kind);assertEquals(320,join.x);f.complete(true,2700);
-        assertEquals(MarchFlow.Phase.RALLY_DIALOG,f.phase);
+        openRallyDialog(f,3);
         BearFlow.Frame dialog=new BearFlow.Frame();dialog.rallyStartX=410;dialog.rallyStartY=820;
         assertEquals(Kind.NAVIGATE,f.next(dialog,3600).kind);f.complete(true,3700);
         BearFlow.Frame form=deploy(1);form.presetX[1]=240;form.presetY[1]=330;
@@ -568,13 +563,13 @@ public class MarchFlowTest {
         assertEquals(Kind.DEPLOY,f.next(form,5600).kind);f.complete(true,5700);
         assertEquals(Kind.WAIT,f.next(map(4),6600).kind);
         assertEquals(MarchFlow.Phase.MAP,f.phase);assertEquals(1,f.submitted);
-        BearFlow.Frame again=map(4);again.rallyTargetText="(582,704)";again.rallyButtonX=320;again.rallyButtonY=610;
+        BearFlow.Frame again=map(4);again.rallyButtonX=320;again.rallyButtonY=610;
         assertEquals(Kind.WAIT,f.next(again,10000).kind);
         BearFlow.Decision follow=f.next(again,10700);
         assertEquals(Kind.NAVIGATE,follow.kind);assertNotEquals(1,f.selectedPreset());
     }
     @Test public void parallelModeNeedsVisibleTargetToLaunch(){
-        MarchFlow f=flow();f.dry=false;f.startParallel(1000,"582,704",2);
+        MarchFlow f=flow();f.dry=false;f.startParallel(1000,2);
         BearFlow.Frame hidden=map(3);hidden.rallyButtonX=320;hidden.rallyButtonY=610;
         assertEquals(Kind.WAIT,f.next(hidden,1200).kind);
         assertEquals(Kind.NAVIGATE,f.next(hidden,1900).kind);assertNotEquals(1,f.selectedPreset());
@@ -605,11 +600,11 @@ public class MarchFlowTest {
     @Test public void leaderOneIsExcludedAfterResumeAndAcrossTheWholeFollowBatch(){
         MarchFlow f=flow();
         f.setPresets(PresetOrder.FIRST_SIX);
-        f.startParallel(1000,"582,704",1);
+        f.startParallel(1000,1);
         enter(f,0);
         f.suspend(1900,false);
         f.setPresets(PresetOrder.followers(PresetOrder.FIRST_SIX,1));
-        assertTrue(f.canResumeTask(2100,true,true,"582,704",1));
+        assertTrue(f.canResumeTask(2100,true,true,1));
         f.resume(2100);
         for(int slot=1;slot<=5;slot++)sendFromList(f,3000+slot*5000L,slot);
         assertEquals(5,f.submitted);
@@ -620,10 +615,9 @@ public class MarchFlowTest {
         assertEquals(1,f.selectedPreset());
     }
     @Test public void activeSpecialAndSixFollowersUseIndependentQuotas(){
-        MarchFlow f=flow();f.startParallel(1000,"582,704",2);
-        BearFlow.Frame target=map(0);target.rallyTargetText="582,704";target.rallyButtonX=320;target.rallyButtonY=610;
-        f.next(target,1200);f.next(target,1900);
-        assertEquals(Kind.JOIN,f.next(target,2600).kind);f.complete(true,2700);
+        MarchFlow f=flow();f.startParallel(1000,2);
+        BearFlow.Frame target=bearAt(0,320,910);
+        openRallyDialog(f,0);
         BearFlow.Frame dialog=new BearFlow.Frame();dialog.rallyStartX=410;dialog.rallyStartY=820;
         assertEquals(Kind.NAVIGATE,f.next(dialog,3600).kind);f.complete(true,3700);
         assertEquals(Kind.PRESET,f.next(deploy(1),4600).kind);f.complete(true,4700);
@@ -644,13 +638,13 @@ public class MarchFlowTest {
     }
     @Test public void specialAlreadyPresentOrUnknownDoesNotStartAnotherActiveRally(){
         for(SpecialMarchState.Visibility visibility:new SpecialMarchState.Visibility[]{SpecialMarchState.Visibility.PRESENT,SpecialMarchState.Visibility.UNKNOWN}){
-            MarchFlow f=flow();f.startRally(1000,"582,704",2);
-            BearFlow.Frame target=map(0);target.rallyTargetText="582,704";target.rallyButtonX=320;target.rallyButtonY=610;target.specialMarch=visibility;
+            MarchFlow f=flow();f.startRally(1000,2);
+            BearFlow.Frame target=bearAt(0,320,910);target.specialMarch=visibility;
             assertEquals(Kind.WAIT,f.next(target,1200).kind);assertFalse(f.pending());
         }
     }
     @Test public void idleSpecialSlotKeepsLongForecastInterval(){
-        MarchFlow f=flow();f.startParallel(1000,"582,704",2);
+        MarchFlow f=flow();f.startParallel(1000,2);
         BearFlow.Frame busy=map(6);
         f.next(busy,1000);f.next(busy,1700);
         HuntMarches.Row row=clock(HuntMarches.Type.RALLY,300);
@@ -659,7 +653,7 @@ public class MarchFlowTest {
         assertEquals(8000,f.next(sample,2100).retryMillis);
     }
     @Test public void ordinaryQueueForecastCannotDelaySpecialReturnConfirmation(){
-        MarchFlow f=flow();f.startParallel(1000,"582,704",2);
+        MarchFlow f=flow();f.startParallel(1000,2);
         BearFlow.Frame busy=map(6);busy.specialMarch=SpecialMarchState.Visibility.PRESENT;
         f.next(busy,1000);f.next(busy,1700);
         HuntMarches.Row row=clock(HuntMarches.Type.RALLY,300);
@@ -667,16 +661,17 @@ public class MarchFlowTest {
         assertEquals(8000,f.next(sample,2100).retryMillis);
         BearFlow.Frame returned=map(6);
         assertEquals(750,f.next(returned,10200).retryMillis);
-        returned.rallyTargetText="582,704";returned.rallyButtonX=320;returned.rallyButtonY=610;
+        returned=bearAt(6,280,930);
         assertEquals(Kind.WAIT,f.next(returned,10950).kind);
         assertEquals(MarchFlow.Phase.RALLY_TARGET,f.phase);
-        assertEquals(Kind.JOIN,f.next(returned,11700).kind);
+        assertEquals(Kind.WAIT,f.next(returned,11700).kind);
+        assertEquals(Kind.NAVIGATE,f.next(returned,12000).kind);
     }
     @Test public void activeRallyDoesNotBypassConflictingPagesOrRejectionDialogs(){
-        MarchFlow f=flow();f.startRally(1000,"582,704",2);
+        MarchFlow f=flow();f.startRally(1000,2);
         BearFlow.Frame conflict=map(0);conflict.formation=true;
         assertEquals(Kind.PAUSE,f.next(conflict,1200).kind);assertFalse(f.pending());
-        f=flow();f.startRally(1000,"582,704",2);
+        f=flow();f.startRally(1000,2);
         assertEquals(Kind.PAUSE,f.next(overflow(),1200).kind);assertFalse(f.pending());
     }
     @Test public void unknownPopupIsNotDismissed(){MarchFlow f=flow();enter(f,5);f.next(list(),3000);f.complete(true,3100);BearFlow.Frame popup=new BearFlow.Frame();assertEquals(Kind.WAIT,f.next(popup,5000).kind);assertEquals(Kind.PAUSE,f.next(popup,21000).kind);}

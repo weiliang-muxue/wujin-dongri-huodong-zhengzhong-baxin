@@ -130,7 +130,7 @@ public final class OverlayUiRuntimeCheck {
                 presetChecks++;
                 Config roleConfig = new Config(CompatibilityRuntimeCheck.preferences(), output,
                         path -> { throw new java.io.FileNotFoundException(path); });
-                BearTeamPicker teams = new BearTeamPicker(context, roleConfig, true, null);
+                BearPresetPicker teams = new BearPresetPicker(context, roleConfig, true);
                 withoutElevation(teams);
                 String inactive = "主动发起：选编队（当前只跟车）";
                 text(teams, inactive).performClick();
@@ -158,6 +158,10 @@ public final class OverlayUiRuntimeCheck {
                 require(!roleConfig.activeRally() && roleConfig.presetSelection()==63, "Follow-only was not restored");
                 text(teams,inactive).performClick();
                 text(teams,"第 1 个").performClick();
+                require(teams.validateForStart() && text(teams,"地图 X")==null && text(teams,"地图 Y")==null,
+                        "Active bear still needs coordinates");
+                require(text(teams,"让白熊和脚下围栏出现在野外地图上，停稳后自动识别。").getVisibility()==View.VISIBLE,
+                        "Missing map guidance");
                 require(roleConfig.rallyTeam()==1 && roleConfig.presetSelection()==127 &&
                         ((android.widget.CheckBox)text(teams,"第 7 个")).isChecked(), "Missing sixth follower");
                 text(teams,"第 7 个").performClick();
@@ -166,7 +170,7 @@ public final class OverlayUiRuntimeCheck {
                 require(roleConfig.presetSelection()==127, "First six should mean followers 2-7");
                 text(teams,"取消主动发起，只跟车").performClick();
                 require(roleConfig.presetSelection()==63,"Cancel should restore 1–6");
-                BearTeamPicker draft = new BearTeamPicker(context, roleConfig, false, null);
+                BearPresetPicker draft = new BearPresetPicker(context, roleConfig, false);
                 withoutElevation(draft);
                 text(draft,inactive).performClick();
                 text(draft,"第 3 个").performClick();

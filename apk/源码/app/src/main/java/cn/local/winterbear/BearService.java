@@ -147,11 +147,10 @@ public final class BearService extends AccessibilityService {
         if(bullseye!=null)bullseye.pauseForTaskSelection();
     }
     Config config(){return config;}
-    void startBearInGame(int presetSelection){startBearInGame(presetSelection,false,config.rallyTargetX(),config.rallyTargetY(),config.rallyTeam(),false);}
-    void startBearInGame(int presetSelection,boolean activeRally,int targetX,int targetY,int team,boolean parallel){
+    void startBearInGame(int presetSelection,int leader,boolean parallel){
         if(!PresetOrder.valid(presetSelection))throw new IllegalArgumentException("请至少选择一个有效编队");
         stopAllModes();
-        config.saveTeams(presetSelection, activeRally ? team : 0, parallel, targetX, targetY);
+        config.saveTeams(presetSelection, leader, parallel);
         if(config.mapVerified()){
             String error=config.automaticError();
             if(error!=null){taskChooser.message("打熊设置",error);return;}
@@ -224,7 +223,6 @@ public final class BearService extends AccessibilityService {
         generation++;flow.dry=config.dry();flow.maxMinutes=config.minutes();flow.nextPreset=config.p.getInt("nextPreset",0);
         boolean activeRally=config.activeRally();
         boolean parallel=activeRally&&config.rallyParallel();
-        String rallyTarget=config.rallyTargetX()+","+config.rallyTargetY();
         int selection=config.presetSelection();
         // startParallel excludes the active team from the follow rotation.
         // Reapplying the unfiltered selection would stop the suspended session.
@@ -239,14 +237,14 @@ public final class BearService extends AccessibilityService {
             flow.presetX[i]=config.p.getInt("presetX"+i,0);flow.presetY[i]=config.p.getInt("presetY"+i,0);
         }
         long now=SystemClock.elapsedRealtime();
-        boolean resuming=flow.canResumeTask(now,activeRally,parallel,rallyTarget,config.rallyTeam());
+        boolean resuming=flow.canResumeTask(now,activeRally,parallel,config.rallyTeam());
         matcher.recoverToMap(!resuming);
         if(resuming)flow.resume(now);
         else if(parallel){
-            flow.startParallel(now,rallyTarget,config.rallyTeam());
+            flow.startParallel(now,config.rallyTeam());
         }else if(activeRally){
             flow.stop();flow.start(now);
-            flow.startRally(now,rallyTarget,config.rallyTeam());
+            flow.startRally(now,config.rallyTeam());
         }else{flow.stop();flow.start(now);}
         bearRunStarted=true;
         foregroundGate.reset();
@@ -255,8 +253,8 @@ public final class BearService extends AccessibilityService {
         if(moreButton!=null)moreButton.setVisibility(View.GONE);
         int session=generation;
         main.postDelayed(()->{if(session==generation&&flow.running)pause("已达到本次运行时长");},flow.remainingMillis(SystemClock.elapsedRealtime()));
-        setStatus(parallel?"第 "+config.rallyTeam()+" 队主动，"+Integer.bitCount(selection)+" 队跟车 · "+rallyTarget
-                :activeRally?"主动集结 · 目标 "+config.rallyTargetX()+","+config.rallyTargetY()
+        setStatus(parallel?"第 "+config.rallyTeam()+" 队主动，"+Integer.bitCount(selection)+" 队跟车"
+                :activeRally?"主动集结 · 寻找地图上的白熊"
                 :flow.dry?"只识别模式 · 检查行军 x/N":resuming?"继续当前跟车流程":"开始检查实际行军空位");cycle();
     }
     void showBubble() {
@@ -599,15 +597,7 @@ public final class BearService extends AccessibilityService {
         }
         if(flow.expired(SystemClock.elapsedRealtime())){pause("已达到本次运行时长");return;}
         Path path=new Path();long duration;float x1,y1,x2,y2;
-        if(decision.kind==BearFlow.Kind.PAN){
-            float cx=config.width()*.585f,cy=config.height()*.5f;
-            x1=cx-decision.x/2f;y1=cy-decision.y/2f;x2=x1+decision.x;y2=y1+decision.y;
-            if(Math.hypot(decision.x,decision.y)>config.width()*.47||Math.min(x1,x2)<config.width()*.36
-                    ||Math.max(x1,x2)>config.width()*.81||Math.min(y1,y2)<1||Math.max(y1,y2)>=config.height()){
-                pause("地图拖动范围异常，请重新定位");return;
-            }
-            path.moveTo(x1,y1);path.lineTo(x2,y2);duration=550;
-        }else if(decision.kind==BearFlow.Kind.SCROLL){
+        if(decision.kind==BearFlow.Kind.SCROLL){
             float[] swipe=BearOverlayGuard.nextPagePath(config.width(),config.height(),bubbleBounds,overlayDp(8));
             if(swipe==null){deferObstructedGesture();return;}
             x1=swipe[0];y1=swipe[1];x2=swipe[2];y2=swipe[3];

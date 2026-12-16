@@ -15,7 +15,7 @@ cn/local/winterbear/PresetConfirmation.java
 cn/local/winterbear/PresetHighlight.java
 cn/local/winterbear/MarchPanel.java
 cn/local/winterbear/BearFlow.java
-cn/local/winterbear/RallyRoute.java
+cn/local/winterbear/TrapBearVision.java
 cn/local/winterbear/RallyWords.java
 cn/local/winterbear/MarchFlow.java
 cn/local/winterbear/SpecialMarchState.java

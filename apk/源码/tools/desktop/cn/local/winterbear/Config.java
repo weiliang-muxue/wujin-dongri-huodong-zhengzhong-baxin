@@ -19,8 +19,10 @@ final class Config {
     }
     InputStream openAsset(String path)throws IOException{return Files.newInputStream(assets.resolve(path));}
     FeedbackVision.Assets assets(){return this::openAsset;}
-    boolean activeRally(){return false;}
-    boolean dry(){return false;}
+    boolean active;
+    boolean activeRally(){return active;}
+    boolean preview;
+    boolean dry(){return preview;}
     int width(){return w;}int height(){return h;}
     float threshold(){return .88f;}
     Bitmap image(String key){return BitmapFactory.decodeFile(assets.resolve("reference/"+key+".png").toString());}

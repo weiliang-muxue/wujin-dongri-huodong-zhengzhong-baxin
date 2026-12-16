@@ -15,7 +15,6 @@ final class RallyWords {
 
     static void card(List<Line> lines, BearFlow.Frame f) {
         Line title=null,button=null;
-        RallyRoute.Coord coord=null;
         for(Line l:lines){
             if(l.text.contains("狩猎陷阱")||l.text.contains("捕熊陷阱")||l.text.contains("狩猎巨熊")){
                 if(title==null||title.y>l.y)title=l;
@@ -24,17 +23,9 @@ final class RallyWords {
                 if(button!=null)return;
                 button=l;
             }
-            // Ignore unrelated troop counts with thousands separators.
-            if(!l.text.matches(".*[（(Xx坐标].*")&&!l.text.matches("[0-9]{1,4}[,，][0-9]{1,4}"))continue;
-            RallyRoute.Coord pair=RallyRoute.parse(l.text);
-            if(pair!=null){
-                if(coord!=null&&!pair.same(coord))return;
-                coord=pair;
-            }else if(l.text.matches(".*[0-9][,，][0-9].*"))return;
         }
         if(title==null||button==null||button.y<=title.y)return;
         f.trapCard=true;
-        if(coord!=null)f.rallyTargetText=coord.toString();
         f.rallyButtonX=button.x;f.rallyButtonY=button.y;
     }
 

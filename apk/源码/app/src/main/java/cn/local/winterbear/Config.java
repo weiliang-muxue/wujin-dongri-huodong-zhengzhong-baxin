@@ -78,18 +78,16 @@ final class Config {
     boolean enabled(int slot) { return p.getBoolean("enabled" + slot, PresetOrder.containsTeam(PresetOrder.FIRST_SIX, slot + 1)); }
     boolean activeRally() { return p.getBoolean("activeRally", false); }
     boolean rallyParallel() { return p.getBoolean("rallyParallel", false); }
-    int rallyTargetX() { return p.getInt("rallyTargetX", -1); }
-    int rallyTargetY() { return p.getInt("rallyTargetY", -1); }
     int rallyTeam() { return p.getInt("rallyTeam", 1); }
     void migrateTeamDefaults() {
         if(p.getBoolean("sixFollowers",false))return;
         // Only expand the old 1 + 5 default once. A later manual deselection persists.
         if(activeRally() && rallyParallel() && presetSelection()==PresetOrder.FIRST_SIX
                 && PresetOrder.containsTeam(PresetOrder.FIRST_SIX,rallyTeam())) {
-            saveTeams(PresetOrder.FIRST_SIX | (1 << PresetOrder.SEVENTH_SLOT),rallyTeam(),true,rallyTargetX(),rallyTargetY());
+            saveTeams(PresetOrder.FIRST_SIX | (1 << PresetOrder.SEVENTH_SLOT),rallyTeam(),true);
         } else p.edit().putBoolean("sixFollowers",true).apply();
     }
-    void saveTeams(int selection, int leader, boolean parallel, int x, int y) {
+    void saveTeams(int selection, int leader, boolean parallel) {
         if (leader != 0 && !PresetOrder.containsTeam(selection, leader))
             throw new IllegalArgumentException("主动队必须属于本次编队");
         int following = PresetOrder.followers(selection, leader);
@@ -100,7 +98,7 @@ final class Config {
             if (together) edit.putInt("nextPreset", PresetOrder.next(following, 0));
         }
         edit.putBoolean("sixFollowers",true).putBoolean("activeRally", leader != 0).putInt("rallyTeam", leader == 0 ? rallyTeam() : leader)
-                .putBoolean("rallyParallel", together).putInt("rallyTargetX", x).putInt("rallyTargetY", y).apply();
+                .putBoolean("rallyParallel", together).remove("rallyTargetX").remove("rallyTargetY").apply();
     }
     private boolean bearPresetReady(int slot) {
         return slot == PresetOrder.SEVENTH_SLOT || ready(slot);
@@ -245,7 +243,6 @@ final class Config {
         if (!has("deploy")) return "请录入出征按钮";
         if (!has("back")||!has("world")||!has("formation"))return "请补录返回箭头、野外按钮和出征页固定标记";
         if (activeRally()) {
-            if (rallyTargetX()<0 || rallyTargetX()>9999 || rallyTargetY()<0 || rallyTargetY()>9999) return "请填写陷阱的地图 X、Y 坐标";
             int team=rallyTeam()-1;
             if(team<0||team>=SLOTS)return "主动集结队伍编号超出范围";
             if(!enabled(team))return "请勾选主动发起的编队";

@@ -7,61 +7,60 @@ import static cn.local.winterbear.BearFlow.*;
 import static cn.local.winterbear.MarchFlowTest.*;
 
 public class RallyRouteTest {
-    private static Frame centre(int used,String coord){
-        Frame page=map(used);
-        page.screenWidth=1080;page.screenHeight=2400;page.worldMapChrome=true;
-        page.mapCentre=coord;
-        return page;
-    }
-
-    @Test public void coordinateIsNotAClockAMarchFractionOrPartOfALongerNumber(){
-        assertEquals("582,704",RallyRoute.parse("#3770 (582, 704)").toString());
-        assertEquals("582,704",RallyRoute.parse("X：582 Y：704").toString());
-        assertEquals("582,704",RallyRoute.parse("（582，704）").toString());
-        for(String s:new String[]{"3/6","00:05:07","15820,704","582,70401","582,704 (581,704)","X:582","1,234,567"})
-            assertNull(s,RallyRoute.parse(s));
-    }
-
-    @Test public void calibratedRouteConvergesOnRotatedAndScaledGrids(){
-        for(int width:new int[]{576,1080,1152,1440})
-            for(int sign:new int[]{-1,1})for(int scale:new int[]{6,9,12}){
-                RallyRoute route=new RallyRoute();
-                RallyRoute.Coord goal=RallyRoute.parse("582,704");
-                double x=579,y=697;
-                boolean reached=false;
-                for(int move=0;move<20;move++){
-                    RallyRoute.Coord here=new RallyRoute.Coord((int)Math.round(x),(int)Math.round(y));
-                    long t=move*1700;
-                    assertEquals(RallyRoute.Action.READ,route.next(here,goal,width,t));
-                    RallyRoute.Action action=route.next(here,goal,width,t+500);
-                    if(action==RallyRoute.Action.OPEN){
-                        assertTrue(here.same(goal));reached=true;break;
-                    }
-                    assertEquals(RallyRoute.Action.PAN,action);
-                    assertTrue(Math.hypot(route.dx(),route.dy())<=width*.47);
-                    x+=scale*(sign*route.dx()+2.*route.dy())/width;
-                    y+=scale*(-sign*route.dx()+2.*route.dy())/width;
-                    route.moved();
-                }
-                assertTrue("width "+width+" sign "+sign+" scale "+scale,reached);
+    @Test public void activePreviewReportsBearAndNeverTouchesGame(){
+        for(boolean together:new boolean[]{false,true}){
+            MarchFlow m=proactive(together);m.dry=true;
+            for(long now=1100;now<5000;now+=300){
+                Decision d=m.next(proactiveTarget(),now);
+                assertEquals(Kind.WAIT,d.kind);
+                assertTrue(d.message.contains("已找到白熊"));
+                assertFalse(m.pending());
             }
+            Frame ambiguous=proactiveTarget();ambiguous.bearAmbiguous=true;
+            assertTrue(m.next(ambiguous,5500).message.contains("多个目标"));
+            assertTrue(m.next(map(1),6000).message.contains("未看清"));
+        }
     }
-
-    @Test public void repeatedOrUnconfirmedCoordinatesCannotOpenCard(){
-        RallyRoute r=new RallyRoute();
-        RallyRoute.Coord goal=RallyRoute.parse("582,704");
-        assertEquals(RallyRoute.Action.READ,r.next(goal,goal,1080,100));
-        assertEquals(RallyRoute.Action.READ,r.next(goal,goal,1080,100));
-        assertEquals(RallyRoute.Action.READ,r.next(null,goal,1080,500));
-        assertEquals(RallyRoute.Action.READ,r.next(goal,goal,1080,1200));
-        assertEquals(RallyRoute.Action.READ,r.next(goal,goal,1080,9200));
-        assertEquals(RallyRoute.Action.OPEN,r.next(goal,goal,1080,9700));
+    @Test public void findTheBearInEveryDirectionAfterMapDrags(){
+        for(int x:new int[]{180,540,900})for(int y:new int[]{600,1200,1800}){
+            MarchFlow m=proactive(false);
+            assertEquals(Kind.WAIT,m.next(bearAt(1,460,950),1000).kind);
+            assertEquals(Kind.WAIT,m.next(bearAt(1,x,y),1400).kind);
+            Decision tap=m.next(bearAt(1,x+3,y+1),1700);
+            assertEquals(Kind.NAVIGATE,tap.kind);
+            assertEquals(x+3,tap.x);assertEquals(y+1,tap.y);
+        }
+    }
+    @Test public void noClickWhilePanningOrZooming(){
+        MarchFlow m=proactive(false);
+        for(int i=0;i<15;i++){
+            Frame f=bearAt(0,100+i*55,950);
+            assertEquals(Kind.WAIT,m.next(f,1000+i*300).kind);
+        }
+        Frame f=bearAt(0,870,950);f.bearSize=120;
+        assertEquals(Kind.WAIT,m.next(f,5500).kind);
+        assertFalse(m.pending());
+    }
+    @Test public void requireTwoFreshDistinctBearReadings(){
+        MarchFlow m=proactive(false);
+        Frame f=proactiveTarget();
+        assertEquals(Kind.WAIT,m.next(f,1200).kind);
+        f.ageMillis=400;
+        assertEquals(Kind.WAIT,m.next(f,1600).kind);
+        assertEquals(Kind.WAIT,m.next(map(0),1700).kind);
+        f.ageMillis=0;
+        assertEquals(Kind.WAIT,m.next(f,1900).kind);
+        f.ageMillis=4600;
+        assertEquals(Kind.WAIT,m.next(f,2200).kind);
+        f.ageMillis=0;
+        assertEquals(Kind.WAIT,m.next(f,2600).kind);
+        assertEquals(Kind.NAVIGATE,m.next(f,2900).kind);
     }
 
     private static MarchFlow atTrap(){
         MarchFlow m=flow();
-        m.setPresets(127);m.startParallel(1000,"582,704",1);
-        Frame map=centre(6,"#3770 (582,704)");
+        m.setPresets(127);m.startParallel(1000,1);
+        Frame map=bearAt(6,540,1200);
         assertEquals(Kind.WAIT,m.next(map,1100).kind);
         assertEquals(Kind.WAIT,m.next(map,1700).kind);
         assertEquals(MarchFlow.Phase.RALLY_TARGET,m.phase);
@@ -93,12 +92,12 @@ public class RallyRouteTest {
         assertFalse(m.enabled[0]);
         for(int i=1;i<7;i++)assertTrue(m.enabled[i]);
     }
-    @Test public void cardMustIdentifyATrapAndCannotOverrideOtherCoordinates(){
+    @Test public void cardMustIdentifyATrapAndIgnoreLegacyCoordinates(){
         Frame notTrap=new Frame();
         RallyWords.card(Arrays.asList(new RallyWords.Line("巨兽",300,400),
                 new RallyWords.Line("集结",400,930)),notTrap);
         assertEquals(Kind.WAIT,atTrap().next(notTrap,4000).kind);
-        assertEquals(Kind.PAUSE,atTrap().next(card("583,704"),4000).kind);
+        assertEquals(Kind.JOIN,atTrap().next(card("583,704"),4000).kind);
         assertEquals(Kind.JOIN,atTrap().next(card(""),4000).kind);
         assertEquals(Kind.PAUSE,atTrap().next(card(""),12000).kind);
         Frame duplicate=new Frame();
@@ -109,9 +108,9 @@ public class RallyRouteTest {
         assertEquals(0,duplicate.rallyStartX);
     }
 
-    @Test public void noMapReadInParallelHandsControlBackToFollowers(){
-        MarchFlow m=flow();m.startParallel(1000,"582,704",1);
-        Frame map=centre(2,"");
+    @Test public void missingBearInParallelHandsControlBackToFollowers(){
+        MarchFlow m=flow();m.startParallel(1000,1);
+        Frame map=map(2);map.worldMapChrome=true;
         m.next(map,1100);m.next(map,1800);m.next(map,2800);
         assertEquals(Kind.WAIT,m.next(map,8500).kind);
         assertEquals(MarchFlow.Phase.MAP,m.phase);
@@ -120,9 +119,9 @@ public class RallyRouteTest {
         assertEquals(1,m.selectedPreset());
     }
     @Test public void seventhCanFollowWithoutASavedTapPoint(){
-        MarchFlow m=flow();m.setPresets(127);m.startParallel(1000,"582,704",1);
+        MarchFlow m=flow();m.setPresets(127);m.startParallel(1000,1);
         m.presetX[6]=m.presetY[6]=0;m.nextPreset=6;
-        Frame map=centre(2,"579,697");map.specialMarch=SpecialMarchState.Visibility.PRESENT;
+        Frame map=bearAt(2,200,650);map.specialMarch=SpecialMarchState.Visibility.PRESENT;
         m.next(map,1100);
         assertEquals(Kind.NAVIGATE,m.next(map,1800).kind);m.complete(true,1900);
         assertEquals(Kind.JOIN,m.next(list(),2800).kind);m.complete(true,2900);
@@ -136,9 +135,9 @@ public class RallyRouteTest {
     }
 
     @Test public void oneActiveThenSixDifferentFollowersInTheSameSession(){
-        MarchFlow m=flow();m.setPresets(127);m.startParallel(1000,"582,704",1);
+        MarchFlow m=flow();m.setPresets(127);m.startParallel(1000,1);
         m.presetX[6]=m.presetY[6]=0;
-        Frame here=centre(0,"582,704");
+        Frame here=bearAt(0,820,1220);
         m.next(here,1100);m.next(here,1800);m.next(here,2400);
         assertEquals(Kind.NAVIGATE,m.next(here,3000).kind);m.complete(true,3100);
         assertEquals(Kind.JOIN,m.next(card("582,704"),4000).kind);m.complete(true,4100);
@@ -162,20 +161,20 @@ public class RallyRouteTest {
         assertEquals(7,m.submitted);
         assertEquals(MarchFlow.Phase.RETURN_MAP,m.phase);
     }
-    @Test public void noMotionEventuallyYieldsToFollowingAndNeverTapsAtRandom(){
-        MarchFlow m=flow();m.startParallel(1000,"582,704",1);
-        Frame map=centre(2,"579,697");
-        m.next(map,1100);m.next(map,1800);
-        for(int i=0;i<3;i++){
-            long t=2700+2000*i;
-            assertEquals(Kind.WAIT,m.next(map,t).kind);
-            Decision d=m.next(map,t+400);
-            if(i<2){
-                assertEquals(Kind.PAN,d.kind);m.complete(true,t+1000);
-                assertEquals(Kind.WAIT,m.next(map,t+1600).kind); // gesture still settling
-            }
-            else assertEquals(Kind.WAIT,d.kind);
-        }
-        assertEquals(MarchFlow.Phase.MAP,m.phase);
+    @Test public void onlyActiveWaitsWhenHiddenAndResumesWithFreshEvidence(){
+        MarchFlow m=proactive(false);
+        for(int i=1;i<10;i++)assertEquals(Kind.WAIT,m.next(map(4),1000+i*2000).kind);
+        assertTrue(m.running);
+        assertEquals(Kind.WAIT,m.next(proactiveTarget(),19300).kind);
+        assertEquals(Kind.NAVIGATE,m.next(proactiveTarget(),19700).kind);
+    }
+    @Test public void pauseAndOverlayInterruptionDiscardLocation(){
+        MarchFlow m=proactive(false);
+        m.next(proactiveTarget(),1000);m.suspend(1100,false);m.resume(1600);
+        assertEquals(Kind.WAIT,m.next(proactiveTarget(),1700).kind);
+        assertEquals(Kind.NAVIGATE,m.next(proactiveTarget(),2100).kind);
+        m.deferPending();
+        assertEquals(Kind.WAIT,m.next(proactiveTarget(),2300).kind);
+        assertEquals(Kind.NAVIGATE,m.next(proactiveTarget(),2600).kind);
     }
 }
