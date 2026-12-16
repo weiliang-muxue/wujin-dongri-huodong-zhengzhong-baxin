@@ -28,7 +28,7 @@ public final class HuntStateRuntimeCheck {
                 }
                 recreated.restoreSettings(null,mode);
                 require(get(recreated,"level").equals(mode==HuntFlow.Mode.GIANT?8:30),"New task retained level");
-                require(get(recreated,"presetSelection").equals(PresetOrder.ALL),"New task retained formations");
+                require(get(recreated,"presetSelection").equals(PresetOrder.FIRST_SIX),"New task retained formations");
                 require(get(recreated,"canLimit").equals(100)&&get(recreated,"cans").equals(false)&&get(recreated,"hadTask").equals(false),"New task retained stamina allowance");
                 HuntFlow.Mode other=mode==HuntFlow.Mode.GIANT?HuntFlow.Mode.BEAST:HuntFlow.Mode.GIANT;
                 recreated.restoreSettings(saved,other);

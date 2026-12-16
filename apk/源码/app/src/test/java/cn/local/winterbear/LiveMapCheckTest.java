@@ -3,6 +3,27 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class LiveMapCheckTest {
+    @Test public void changingClientNeedsFreshEvidenceOnTheNewMap(){
+        assertFalse(LiveMapCheck.eligible("android","assistant"));
+        assertFalse(LiveMapCheck.eligible("com.android.systemui","assistant"));
+        assertFalse(LiveMapCheck.eligible("assistant","assistant"));
+        assertFalse(LiveMapCheck.eligible("","assistant"));
+        assertTrue(LiveMapCheck.eligible("game.app","assistant"));
+        assertTrue(LiveMapCheck.crossClient("mini.host","game.app"));
+        assertFalse(LiveMapCheck.crossClient("game.app","game.app"));
+        LiveMapCheck check=new LiveMapCheck();
+        assertFalse(read(check,"mini.host",1080,6,1000));
+        assertFalse(read(check,"game.app",1080,6,1600));
+        assertFalse(check.accept("game.app",1080,2400,false,6,2300,2400));
+        assertFalse(read(check,"game.app",1080,5,3000));
+        assertTrue(read(check,"game.app",1080,5,3550));
+    }
+    @Test public void sameNumberWithDifferentCapacityNeedsAnotherFrame(){
+        LiveMapCheck c=new LiveMapCheck();
+        assertFalse(c.accept("game",1080,2400,true,2,5,false,1000,1100));
+        assertFalse(c.accept("game",1080,2400,true,2,6,false,1600,1700));
+        assertTrue(c.accept("game",1080,2400,true,2,6,false,2200,2300));
+    }
     @Test public void readableFullCountDoesNotConfirmHiddenBarSample(){LiveMapCheck c=new LiveMapCheck();assertFalse(c.accept("game",1080,2400,true,6,true,1000,1100));assertFalse(c.accept("game",1080,2400,true,-1,true,1600,1700));assertTrue(c.accept("game",1080,2400,true,-1,true,2200,2300));}
     @Test public void hiddenMarchBarStillValidatesTwoRealMapFrames(){LiveMapCheck c=new LiveMapCheck();assertFalse(c.accept("game",1080,2400,true,-1,true,1000,1100));assertTrue(c.accept("game",1080,2400,true,-1,true,1600,1700));}
     @Test public void hiddenFlagWithoutMapCannotValidate(){LiveMapCheck c=new LiveMapCheck();assertFalse(c.accept("game",1080,2400,false,-1,true,1000,1100));assertFalse(c.accept("game",1080,2400,false,-1,true,1600,1700));}

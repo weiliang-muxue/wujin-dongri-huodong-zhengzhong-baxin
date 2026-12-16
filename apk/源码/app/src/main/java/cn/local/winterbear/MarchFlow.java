@@ -37,6 +37,12 @@ final class MarchFlow {
     private long stageEnd,reviewAt;
     private HuntMarches.Type stageType;
     int queueClockCount(){return clockCount;}
+    // The first sample is only evidence. Controls must be located on the later
+    // screenshot that can actually authorize navigation, never cached from it.
+    boolean needsMapEntry(){
+        return !dry&&(phase==Phase.ENTER_LIST||
+                (phase==Phase.MAP&&stableReads>0&&clockCount<=0&&(!activeRally||parallel)));
+    }
     int selectedPreset(){return selected;}
     private final PresetConfirmation confirmation=new PresetConfirmation();
     void start(long now){
@@ -183,7 +189,8 @@ final class MarchFlow {
         for(int preset=0;preset<enabled.length;preset++){
             if(enabled[preset]&&presetX[preset]>0&&presetY[preset]>0)available|=1<<preset;
         }
-        return PresetOrder.next(available&~attemptedMask,nextPreset);
+        int followers = PresetOrder.followers(available, parallel ? rallyTeam : 0);
+        return PresetOrder.next(followers & ~attemptedMask, nextPreset);
     }
     private void returnToMap(long now){phase=Phase.RETURN_MAP;returnSince=now;backAttempts=0;checkedAt=-1;remaining=0;resetEvidence();}
     private void returnToList(long now){phase=Phase.RETURN_LIST;returnSince=now;backAttempts=0;unknownSince=-1;}
@@ -406,6 +413,12 @@ final class MarchFlow {
         }
         if(phase==Phase.ENTER_LIST||phase==Phase.FIND||phase==Phase.FORMATION||phase==Phase.SEND||phase==Phase.RETURN_LIST){
             if(checkedAt<0||remaining<=0||(phase!=Phase.FIND&&now-checkedAt>CAPACITY_MAX_AGE)){returnToMap(now);return waitFor("本批空位已用完或需更新，回地图检查");}
+        }
+        // No JOIN was recorded. Never send a formation opened outside this batch.
+        if((phase==Phase.ENTER_LIST||phase==Phase.FIND)&&!f.map&&!f.header
+                &&f.formation&&f.deploy&&f.backX>0&&f.backY>0){
+            returnToList(now);backAttempts++;
+            return act(Kind.BACK,f.backX,f.backY,Phase.RETURN_LIST,"已到出征页，返回列表重新核对集结");
         }
         if(phase==Phase.ENTER_LIST){
             if(f.header&&f.rallyList){phase=Phase.FIND;phaseSince=now;lastScroll=now;unknownSince=-1;}

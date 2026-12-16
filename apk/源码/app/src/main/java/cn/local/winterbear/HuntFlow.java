@@ -9,7 +9,7 @@ final class HuntFlow {
     static final class Options {
         final Mode mode; final int level,limit,canLimit,presetSelection;
         Options(Mode mode,int level,int limit,int canLimit){
-            this(mode,level,limit,canLimit,PresetOrder.ALL);
+            this(mode,level,limit,canLimit,PresetOrder.FIRST_SIX);
         }
         Options(Mode mode,int level,int limit,int canLimit,int presetSelection){
             if(mode==null||level<1||level>99||limit<1||limit>6||canLimit<0||canLimit>9999)throw new IllegalArgumentException("设置超出范围");

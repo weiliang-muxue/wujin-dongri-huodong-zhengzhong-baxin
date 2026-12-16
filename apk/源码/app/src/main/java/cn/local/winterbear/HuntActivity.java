@@ -11,7 +11,7 @@ import android.widget.*;
 
 /** New task settings are session-only; leaving and starting a new task resets the can allowance. */
 public final class HuntActivity extends Activity {
-    private HuntFlow.Mode mode;private int level,limit=1,canLimit=100,presetSelection=PresetOrder.ALL;private boolean cans,hadTask;
+    private HuntFlow.Mode mode;private int level,limit=1,canLimit=100,presetSelection=PresetOrder.FIRST_SIX;private boolean cans,hadTask;
     private Button launchButton;
     @Override public void onCreate(Bundle state){
         super.onCreate(state);
@@ -19,10 +19,10 @@ public final class HuntActivity extends Activity {
     }
     void restoreSettings(Bundle state,HuntFlow.Mode requestedMode){
         mode=requestedMode;level=mode==HuntFlow.Mode.GIANT?8:30;limit=1;canLimit=100;
-        presetSelection=PresetOrder.ALL;cans=false;hadTask=false;
+        presetSelection=PresetOrder.FIRST_SIX;cans=false;hadTask=false;
         if(state==null||state.getInt("huntMode",-1)!=mode.ordinal())return;
         level=state.getInt("huntLevel",level);limit=state.getInt("huntLimit",1);
-        canLimit=state.getInt("huntCanLimit",100);presetSelection=state.getInt("huntPresets",PresetOrder.ALL);
+        canLimit=state.getInt("huntCanLimit",100);presetSelection=state.getInt("huntPresets",PresetOrder.FIRST_SIX);
         cans=state.getBoolean("huntCans",false);hadTask=state.getBoolean("huntHadTask",false);
     }
     void saveSettings(Bundle state){
@@ -41,7 +41,7 @@ public final class HuntActivity extends Activity {
     }
     @Override public void onResume(){
         super.onResume();BearService s=BearService.current();
-        if(hadTask&&(s==null||!s.hasHuntTask())){level=mode==HuntFlow.Mode.GIANT?8:30;limit=1;canLimit=100;presetSelection=PresetOrder.ALL;cans=false;hadTask=false;}
+        if(hadTask&&(s==null||!s.hasHuntTask())){level=mode==HuntFlow.Mode.GIANT?8:30;limit=1;canLimit=100;presetSelection=PresetOrder.FIRST_SIX;cans=false;hadTask=false;}
         if(s!=null)s.pauseHunt();render();
     }
     private void render(){

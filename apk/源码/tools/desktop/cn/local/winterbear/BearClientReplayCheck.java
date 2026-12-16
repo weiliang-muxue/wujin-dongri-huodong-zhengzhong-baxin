@@ -1,0 +1,75 @@
+package cn.local.winterbear;
+
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import java.nio.file.Path;
+import org.opencv.core.Core;
+
+/** Private frame inputs from the December client switch. No annotated OCR or device input. */
+public final class BearClientReplayCheck {
+    private static final int[][] MAPS = {{0,6},{15,5},{25,4},{56,2},{58,2},{82,3}};
+
+    public static void main(String[] args) throws Exception {
+        if (args.length != 4) throw new IllegalArgumentException("OpenCV library, assets, layout.properties, frames");
+        System.load(args[0]);
+        Core.setNumThreads(1);
+        Path frames = Path.of(args[3]);
+        for (int width : new int[]{576,1080,1152}) {
+            int height = Math.round(width * 1280f / 576);
+            Config config = new Config(Path.of(args[1]), Path.of(args[2]), width, height);
+            try (Matcher matcher = new Matcher(config, new CounterOcr())) {
+                for (int[] sample : MAPS) {
+                    check(matcher, frames, width, height, sample[0], sample[1]);
+                }
+                for (int second : new int[]{30,59,61,63,69,78,87,96}) {
+                    check(matcher, frames, width, height, second, -1);
+                }
+                System.out.println("PASS client switch frames width=" + width);
+            }
+        }
+    }
+
+    private static void check(Matcher matcher, Path frames, int width, int height, int second, int used) {
+        String tag = width + "px at " + second + "s";
+        Bitmap original = BitmapFactory.decodeFile(frames.resolve("f" + second + ".png").toString());
+        if (original == null) throw new IllegalArgumentException("Missing frame " + tag);
+        Bitmap frame = Bitmap.createScaledBitmap(original, width, height, true);
+        try {
+            matcher.frame(frame);
+            if (used >= 0) {
+                for (Matcher.Scan scan : Matcher.Scan.values()) {
+                    matcher.frame(frame);
+                    BearFlow.Frame page = matcher.observe(MarchFlow.Phase.MAP, null, -1, scan);
+                    require(page.map && !page.marchHidden && page.marchUsed == used && page.marchCapacity == 6, tag + " " + scan);
+                    if (scan != Matcher.Scan.FULL) require(page.shortcutX <= 0 && page.allianceX <= 0, tag);
+                }
+            } else if (second == 30) {
+                require(!matcher.checkMap().map, tag + " loading screen");
+            } else if (second == 69 || second == 87 || second == 96) {
+                BearFlow.Frame page = matcher.observe(MarchFlow.Phase.FORMATION, null);
+                require(page.formation && page.deploy && !page.map && !page.header, tag);
+                for (int slot = 0; slot < 6; slot++) require(page.savedPreset[slot], tag + " flag " + slot);
+            } else {
+                BearFlow.Frame page = matcher.observe(MarchFlow.Phase.ENTER_LIST, null);
+                require(page.header && page.rallyList, tag);
+                if (second == 78) {
+                    require(page.rows.stream().noneMatch(row -> row.available), tag + " disabled buttons");
+                } else {
+                    int[] clocks = {71 - second, 91 - second, 121 - second};
+                    require(page.rows.size() == clocks.length, tag);
+                    for (int i = 0; i < clocks.length; i++) {
+                        BearFlow.Row row = page.rows.get(i);
+                        require(row.available && row.secondsLeft == clocks[i], tag + " timer " + i);
+                    }
+                }
+            }
+        } finally {
+            if (original != frame) frame.recycle();
+            original.recycle();
+        }
+    }
+
+    private static void require(boolean ok, String label) {
+        if (!ok) throw new AssertionError(label);
+    }
+}

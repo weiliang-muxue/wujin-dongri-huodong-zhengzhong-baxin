@@ -23,7 +23,7 @@ public final class MainActivity extends Activity {
     private Config config;
     private TextView status;
     private boolean checkingOcr,advancedOpen,lastServiceState;
-    private PresetPicker presets;
+    private BearPresetPicker presets;
     private ScrollView page;
     private final Handler handler=new Handler(Looper.getMainLooper());
     private final Runnable refresh=new Runnable(){public void run(){
@@ -40,8 +40,9 @@ public final class MainActivity extends Activity {
         if(service!=null)service.pause("已回到助手；游戏操作处于暂停状态");
         render();handler.removeCallbacks(refresh);handler.post(refresh);
     }
-    @Override public void onPause(){handler.removeCallbacks(refresh);super.onPause();}
+    @Override public void onPause(){if(presets!=null)presets.saveCoordinates();presets=null;handler.removeCallbacks(refresh);super.onPause();}
     private void render(){
+        if(presets!=null)presets.saveCoordinates();
         int oldY=page==null?0:page.getScrollY();
         page=new ScrollView(this);page.setFillViewport(true);page.setBackgroundColor(Ui.BG);
         LinearLayout content=Ui.column(this);int gutter=Ui.dp(this,20);content.setPadding(gutter,gutter,gutter,gutter);
@@ -67,7 +68,7 @@ public final class MainActivity extends Activity {
             Ui.button(this,live,"试识别",false,()->chooseMode(true));
         }
         LinearLayout settings=Ui.card(this,content,"本次任务",null);
-        presets=new PresetPicker(this,config.presetSelection(),config::setPresetSelection);
+        presets=new BearPresetPicker(this,config,true,mode->calibrate(mode,0));
         settings.addView(presets);
         Ui.button(this,settings,"本次时长  "+config.minutes()+" 分钟",false,()->number("本次运行分钟数（1–30）","minutes",config.minutes(),1,30));
         LinearLayout advanced=Ui.card(this,content,"高级设置与排查","只有自动连接失败、画面错位或数字读不清时才需要。");
@@ -109,7 +110,7 @@ public final class MainActivity extends Activity {
     private void connectMap(){BearService svc=service();if(svc==null)return;svc.prepareCapture("auto_map",0);moveTaskToBack(true);toast("打开真实游戏的野外地图，再点悬浮窗“连接游戏”");}
     private void calibrate(String mode,int slot){BearService svc=service();if(svc==null)return;svc.prepareCapture(mode,slot);moveTaskToBack(true);}
     private void chooseMode(boolean dry){
-        if(!presets.validateSelection())return;
+        if(!presets.validateForStart())return;
         BearService svc=service();if(svc==null)return;
         if(!config.mapVerified()){connectMap();return;}
         if(!dry){

@@ -9,6 +9,29 @@ import static cn.local.winterbear.HuntFlow.*;
 public final class TaskSwitchReplayCheck {
     static void require(boolean value,String why){if(!value)throw new AssertionError(why);}
     static Bitmap image(Path p){Bitmap b=BitmapFactory.decodeFile(p.toString());require(b!=null,"Missing "+p);return b;}
+    private static void checkTitleOcclusion(Matcher reader,Bitmap list){
+        int w=list.getWidth(),h=list.getHeight();
+        Matcher.Hit title=reader.locate("header",new Rect(0,0,w*3/4,h/2));
+        require(title!=null,"Missing baseline alliance title");
+        for(int i=0;i<4;i++){
+            Bitmap copy=Bitmap.createScaledBitmap(list,w,h,true);
+            java.awt.Graphics2D mask=copy.image.createGraphics();
+            try{
+                mask.setColor(java.awt.Color.DARK_GRAY);
+                mask.fillRect(title.x-title.width/2,title.y-title.height/2,title.width,title.height);
+                int below=title.y+title.height;
+                if(i==1)mask.fillRect(w*3/4,below,w/4+1,h);
+                if(i==2)mask.fillRect(0,0,title.x-title.width/2,below);
+                if(i==3)mask.fillRect(0,below+w/5,w/3,h);
+            }finally{mask.dispose();}
+            reader.frame(copy);
+            BearFlow.Frame observed=reader.observe(MarchFlow.Phase.ENTER_LIST,null);
+            boolean offered=observed.rallyList&&observed.rows.stream().anyMatch(row->row.available&&row.secondsLeft>=10);
+            require(offered==(i==0),"Unexpected list decision for mask "+i);
+            copy.recycle();
+        }
+        System.out.println("PASS title recovery requires tab, back, bear and available join button");
+    }
     public static void main(String[] a)throws Exception{
         System.load(a[0]);Core.setNumThreads(1);Path assets=Path.of(a[1]),fixtures=Path.of(a[2]),layout=Path.of(a[3]);
         try(HuntVision hunt=new HuntVision(p->Files.newInputStream(assets.resolve(p)),(b,r)->"")){
@@ -50,6 +73,7 @@ public final class TaskSwitchReplayCheck {
                 require(l.rows.size()>=2&&l.rows.get(0).secondsLeft==41&&l.rows.get(1).secondsLeft==55,"Latest recorded timers "+l.rows.stream().map(r->r.secondsLeft).toList());
                 require(flow.next(l,4000).kind==BearFlow.Kind.JOIN,"Latest recording must join the visible bear");
                 System.out.printf("PASS latest recording -> JOIN; desktop %.0f ms; timers=%s%n",(System.nanoTime()-t)/1e6,l.rows.stream().map(r->r.secondsLeft).toList());
+                checkTitleOcclusion(listReader,list);
             }
         }finally{map.recycle();list.recycle();}
         System.out.println("TASK SWITCH REPLAY PASS; annotated map counter; no phone or live-game claim");

@@ -366,7 +366,11 @@ final class HuntVision implements AutoCloseable {
         org.opencv.core.Rect area=new org.opencv.core.Rect(0,0,gray.cols()/3,gray.rows()*2/3);
         // "增加行军队列" contains the same word as the heading. Rank complete
         // heading + x/N pairs, never just the strongest occurrence of that word.
-        java.util.List<VisualLocator.Match> initial=VisualLocator.find(gray,label,area,.72,8,true);
+        // Compression can soften the heading over a moving map. Weak candidates
+        // may nominate a digit crop, never a standalone heading or an OCR guess.
+        java.util.List<VisualLocator.Match> proposals=VisualLocator.find(gray,label,area,.64,8,true);
+        java.util.List<VisualLocator.Match> initial=new java.util.ArrayList<>();
+        for(VisualLocator.Match m:proposals)if(m.confidence>=.72)initial.add(m);
         Point heading=initial.isEmpty()?null:VisualAnchor.from(initial.get(0),label);
         MarchPanel drawer=locateDrawer(gray,rgba,heading);
         if(drawer!=null)return drawer;
@@ -374,7 +378,7 @@ final class HuntVision implements AutoCloseable {
         Point[] fallbackHeading={heading};
         java.util.function.Function<VisualLocator.Match,MarchPanel> verify=m->{
             Point anchor=VisualAnchor.from(m,label);MarchPanel candidate=new MarchPanel(anchor,0);
-            if(fallbackHeading[0]==null)fallbackHeading[0]=anchor;
+            if(fallbackHeading[0]==null&&m.confidence>=.72)fallbackHeading[0]=anchor;
             Rect region=candidate.counter(image,image.getWidth()/540.0);
             String key=region.left+","+region.top+","+region.right+","+region.bottom;
             if(checked.containsKey(key))return checked.get(key);
@@ -386,7 +390,7 @@ final class HuntVision implements AutoCloseable {
             checked.put(key,result);return result;
         };
         MarchPanel selected=null;
-        for(VisualLocator.Match m:initial){
+        for(VisualLocator.Match m:proposals){
             MarchPanel candidate=verify.apply(m);if(candidate==null)continue;
             if(selected!=null && (selected.used!=candidate.used || selected.capacity!=candidate.capacity))return MarchPanel.uncertain();
             if(selected==null)selected=candidate;
@@ -412,7 +416,10 @@ final class HuntVision implements AutoCloseable {
         // headings without a valid pair are ambiguous, not an empty march list.
         if(initial.size()>1)return MarchPanel.uncertain();
         heading=fallbackHeading[0];
-        return heading==null?MarchPanel.fromRows(rgba):new MarchPanel(heading,0);
+        if(heading!=null)return new MarchPanel(heading,0);
+        MarchPanel rows=MarchPanel.fromRows(rgba);
+        // A possible heading without a reliable counter is not proof of zero.
+        return rows.absent()&&!proposals.isEmpty()?MarchPanel.uncertain():rows;
     }
 
     private MarchPanel locateDrawer(Mat gray,Mat rgba,Point heading){

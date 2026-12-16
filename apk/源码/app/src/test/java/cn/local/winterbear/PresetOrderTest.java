@@ -4,6 +4,29 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class PresetOrderTest {
+    @Test public void everyLeaderIsExcludedFromEveryFollowCombination() {
+        for (int chosen = 0; chosen <= PresetOrder.ALL; chosen++) {
+            assertEquals(chosen, PresetOrder.followers(chosen, 0));
+            for (int leader = 1; leader <= PresetOrder.COUNT; leader++) {
+                int followers = PresetOrder.followers(chosen, leader);
+                assertFalse(PresetOrder.containsTeam(followers, leader));
+                assertEquals(chosen, followers | (chosen & (1 << (leader - 1))));
+            }
+        }
+    }
+
+    @Test public void firstSixAreDefaultAndAllTwelveRemainSelectable() {
+        for (int team = 1; team <= 12; team++) {
+            assertEquals(team <= 6, PresetOrder.containsTeam(PresetOrder.FIRST_SIX, team));
+            assertTrue(PresetOrder.containsTeam(PresetOrder.ALL, team));
+        }
+        assertFalse(PresetOrder.containsTeam(PresetOrder.ALL, 0));
+        assertFalse(PresetOrder.containsTeam(PresetOrder.ALL, 13));
+        for (HuntFlow.Mode mode : HuntFlow.Mode.values()) {
+            assertEquals(63, new HuntFlow.Options(mode,8,1,0).presetSelection);
+        }
+    }
+
     @Test public void acceptsExactlyTheNonemptyPresetSelections() {
         for (int selection = 1; selection <= PresetOrder.ALL; selection++) assertTrue(PresetOrder.valid(selection));
         int outside = 1 << PresetOrder.COUNT;

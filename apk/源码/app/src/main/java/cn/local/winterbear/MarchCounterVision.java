@@ -31,29 +31,39 @@ final class MarchCounterVision {
         Bitmap normalized=Bitmap.createScaledBitmap(crop,w,h,true);int[] pixels=new int[w*h];
         try{normalized.getPixels(pixels,0,w,0,0,w,h);}
         finally{if(normalized!=image)normalized.recycle();if(crop!=normalized&&crop!=image)crop.recycle();}
-        // The three thresholds differ only in the cut-off, not in the pixel data.
-        // Decompose RGB once and share it instead of repeating the full scan per threshold.
-        int[] minima=new int[pixels.length],spreads=new int[pixels.length];
+        // Reuse the pixel array for the neutral-white intensity and allocate
+        // the flood-fill workspace once per crop, including contrast recovery.
         for(int i=0;i<pixels.length;i++){
             int r=Color.red(pixels[i]),g=Color.green(pixels[i]),b=Color.blue(pixels[i]);
-            minima[i]=Math.min(r,Math.min(g,b));
-            spreads[i]=Math.max(r,Math.max(g,b))-minima[i];
+            int min=Math.min(r,Math.min(g,b));
+            pixels[i]=Math.max(r,Math.max(g,b))-min<55?min:0;
         }
+        boolean[] ink=new boolean[pixels.length],seen=new boolean[pixels.length];
+        int[] queue=new int[pixels.length];
         int value=-1,agreement=0;
         for(int threshold:new int[]{170,190,210}){
-            int candidate=read(minima,spreads,w,h,threshold);
+            int candidate=read(pixels,w,h,threshold,ink,seen,queue);
             if(candidate<0)continue;
             if(value>=0&&value!=candidate)return -1;
             value=candidate;agreement++;
         }
+        // Compression can erase the thin slash at both brighter thresholds.
+        // A single reading is insufficient. Recheck both digits and the slash.
+        if(agreement<2){
+            for(int threshold:new int[]{160,150,140}){
+                int candidate=read(pixels,w,h,threshold,ink,seen,queue);
+                if(candidate<0)continue;
+                if(value>=0&&value!=candidate)return -1;
+                value=candidate;agreement++;
+            }
+        }
         return agreement>=2?value:-1;
     }
 
-    private int read(int[] minima,int[] spreads,int w,int h,int threshold){
-        boolean[] ink=new boolean[minima.length];
-        for(int i=0;i<ink.length;i++)ink[i]=minima[i]>=threshold&&spreads[i]<55;
+    private int read(int[] intensity,int w,int h,int threshold,boolean[] ink,boolean[] seen,int[] queue){
+        java.util.Arrays.fill(seen,false);
+        for(int i=0;i<ink.length;i++)ink[i]=intensity[i]>=threshold;
         List<CountdownDigits.Glyph> parts=new ArrayList<>();
-        boolean[] seen=new boolean[ink.length];int[] queue=new int[ink.length];
         for(int start=0;start<ink.length;start++)if(ink[start]&&!seen[start]){
             int l=w,r=0,t=h,b=0,head=0,tail=0;queue[tail++]=start;seen[start]=true;
             while(head<tail){int p=queue[head++],x=p%w,y=p/w;l=Math.min(l,x);r=Math.max(r,x+1);t=Math.min(t,y);b=Math.max(b,y+1);

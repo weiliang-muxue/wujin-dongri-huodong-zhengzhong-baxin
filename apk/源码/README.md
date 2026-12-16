@@ -4,9 +4,15 @@ JDK 17、Gradle 8.9、Android SDK 35 extension 15、Build Tools 35.0.0。设置 
 
 构建：`gradlew.bat :app:testEngine :app:assembleRelease :app:lintRelease`。
 
-全部验证通过后，将 app/build/outputs/apk/release/app-release.apk 复制到上一级，命名为 无尽冬日助手-2.1.23.apk。
+全部验证通过后，将 app/build/outputs/apk/release/app-release.apk 复制到上一级，命名为 无尽冬日助手-2.1.25.apk。
 
-检查成品使用 `python tools/verify_android_package.py ../无尽冬日助手-2.1.23.apk --version 2.1.23`。另用 Android Build Tools 的 `apksigner verify --print-certs` 与 `zipalign -c -P 16 -v 4` 校验签名及对齐；任何回归或成品校验失败均应停止交付。此脚本的素材和文案检查不能替代流程回归或手机实测。
+检查成品使用 `python tools/verify_android_package.py ../无尽冬日助手-2.1.25.apk --version 2.1.25`。另用 Android Build Tools 的 `apksigner verify --print-certs` 与 `zipalign -c -P 16 -v 4` 校验签名及对齐。任何回归或成品校验失败均应停止交付。此脚本的素材和文案检查不能替代流程回归或手机实测。
+
+### 2.1.25 选队与入口切换
+
+打熊设置页和悬浮窗共用 BearPresetPicker。保存时保留所有使用的编号，跟车勾选与实际派队均通过 PresetOrder.followers 排除主动队。普通行军占用与特殊队列的判断保持独立。切换客户端时，仅在手动开始或重新连接后用 LiveMapCheck 验证新入口。运行中离开目标仍禁止发出手势。
+
+TaskSwitchReplayCheck 增加标题遮挡和缺失关键控件的回放。BearClientReplayCheck 按顺序接收 OpenCV 本地库、assets 目录、layout.properties 和抽帧目录，在 576、1080、1152 三种宽度核对行军、加载页、倒计时、灰色按钮和出征旗帜。抽帧文件以 `f秒数.png` 命名，时间点见测试类。运行记录只描述脱敏结果，私有录屏和截图不入库。
 
 ### 主动流程恢复与行军标题联合验证（2.1.23）
 

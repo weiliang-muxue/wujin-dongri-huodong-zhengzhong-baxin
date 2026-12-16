@@ -5,6 +5,8 @@ import android.graphics.BitmapFactory;
 import java.io.InputStream;
 import org.opencv.core.Mat;
 import org.opencv.core.Rect;
+import org.opencv.core.Size;
+import org.opencv.imgproc.Imgproc;
 
 /** Each timer is read above its own green +, with glyph proportions unchanged across phones. */
 final class CountdownVision {
@@ -34,7 +36,28 @@ final class CountdownVision {
         // The digit reader itself rejects genuinely clipped or incomplete timers.
         if(right<=left||bottom<=top)return -1;
         Mat crop=gray.submat(new Rect(left,top,right-left,bottom-top));
-        try{byte[] pixels=new byte[(int)crop.total()];crop.get(0,0,pixels);return digits.read(pixels,crop.cols(),crop.rows());}
+        try{
+            int value=readCrop(crop);
+            if(value>=0||crop.cols()>=160)return value;
+            // On a small display adjacent strokes can share one column. Only
+            // retry this timer, and require two independent scales to agree.
+            Mat scaled=new Mat();
+            try{
+                int confirmed=-1;
+                for(int width:new int[]{180,220}){
+                    Imgproc.resize(crop,scaled,new Size(width,Math.round(crop.rows()*width/(float)crop.cols())),0,0,Imgproc.INTER_LINEAR);
+                    int candidate=readCrop(scaled);
+                    if(candidate<0||confirmed>=0&&candidate!=confirmed)return -1;
+                    confirmed=candidate;
+                }
+                return confirmed;
+            }finally{scaled.release();}
+        }
         finally{crop.release();}
+    }
+    private int readCrop(Mat crop){
+        byte[] pixels=new byte[(int)crop.total()];
+        crop.get(0,0,pixels);
+        return digits.read(pixels,crop.cols(),crop.rows());
     }
 }

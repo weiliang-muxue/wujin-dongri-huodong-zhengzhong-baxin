@@ -74,31 +74,48 @@ final class Config {
         int x=p.getInt("presetX"+slot,0),y=p.getInt("presetY"+slot,0);
         return has("preset_marker"+slot)&&x>0&&y>0&&x<width()&&y<height();
     }
-    boolean enabled(int slot) { return p.getBoolean("enabled" + slot, false); }
+    boolean enabled(int slot) { return p.getBoolean("enabled" + slot, PresetOrder.containsTeam(PresetOrder.FIRST_SIX, slot + 1)); }
     boolean activeRally() { return p.getBoolean("activeRally", false); }
     boolean rallyParallel() { return p.getBoolean("rallyParallel", false); }
     int rallyTargetX() { return p.getInt("rallyTargetX", 582); }
     int rallyTargetY() { return p.getInt("rallyTargetY", 704); }
     int rallyTeam() { return p.getInt("rallyTeam", 1); }
-    void setActiveRally(boolean enabled,int x,int y,int team,boolean parallel){
-        p.edit().putBoolean("activeRally",enabled).putInt("rallyTargetX",x).putInt("rallyTargetY",y)
-                .putInt("rallyTeam",team).putBoolean("rallyParallel",parallel).apply();
+    void saveTeams(int selection, int leader, boolean parallel, int x, int y) {
+        if (leader != 0 && !PresetOrder.containsTeam(selection, leader))
+            throw new IllegalArgumentException("主动队必须属于本次编队");
+        int following = PresetOrder.followers(selection, leader);
+        boolean together = leader != 0 && parallel && following != 0;
+        SharedPreferences.Editor edit = p.edit();
+        if (selection != presetSelection() || activeRally() != (leader != 0) || (leader != 0 && leader != rallyTeam())) {
+            writeSelection(edit, selection);
+            if (together) edit.putInt("nextPreset", PresetOrder.next(following, 0));
+        }
+        edit.putBoolean("activeRally", leader != 0).putInt("rallyTeam", leader == 0 ? rallyTeam() : leader)
+                .putBoolean("rallyParallel", together).putInt("rallyTargetX", x).putInt("rallyTargetY", y).apply();
     }
     Rect rallyCoordRect(){return new Rect(p.getInt("rallyCoordLeft",0),p.getInt("rallyCoordTop",0),p.getInt("rallyCoordRight",0),p.getInt("rallyCoordBottom",0));}
-    boolean activeRallyReady(){Rect r=rallyCoordRect();boolean coord=r.width()>=12&&r.height()>=12&&r.left>=0&&r.top>=0&&r.right<=width()&&r.bottom<=height();
-        return (coord||has("rally_target_marker"))&&has("rally_target_button")&&has("rally_start");}
+    boolean rallyIdentityReady(){
+        Rect r=rallyCoordRect();
+        return (r.width()>=12&&r.height()>=12&&r.left>=0&&r.top>=0&&r.right<=width()&&r.bottom<=height())
+                ||has("rally_target_marker");
+    }
+    boolean activeRallyReady(){return rallyIdentityReady()&&has("rally_target_button")&&has("rally_start");}
     int presetSelection() {
         int selection=0;
         for(int preset=0;preset<SLOTS;preset++){
-            if(p.getBoolean("enabled"+preset,true))selection|=1<<preset;
+            if(enabled(preset))selection|=1<<preset;
         }
         return selection;
     }
     void setPresetSelection(int selection) {
-        if(selection<0||(selection&~PresetOrder.ALL)!=0)throw new IllegalArgumentException("编队编号超出范围");
-        SharedPreferences.Editor edit=p.edit().putInt("nextPreset",Math.max(0,PresetOrder.next(selection,0)));
-        for(int preset=0;preset<SLOTS;preset++)edit.putBoolean("enabled"+preset,(selection&(1<<preset))!=0);
+        SharedPreferences.Editor edit = p.edit();
+        writeSelection(edit, selection);
         edit.apply();
+    }
+    private void writeSelection(SharedPreferences.Editor edit, int selection) {
+        if(selection<0||(selection&~PresetOrder.ALL)!=0)throw new IllegalArgumentException("编队编号超出范围");
+        edit.putInt("nextPreset",Math.max(0,PresetOrder.next(selection,0)));
+        for(int preset=0;preset<SLOTS;preset++)edit.putBoolean("enabled"+preset,(selection&(1<<preset))!=0);
     }
     boolean dry() { return p.getBoolean("dry", true); }
     boolean mapVerified(){return !target().isEmpty()&&marchReady()&&p.getBoolean("mapVerified",false);}
@@ -172,6 +189,7 @@ final class Config {
         SharedPreferences.Editor e=p.edit().putInt("width",w).putInt("height",h);
         if(replace||width()==0)e.putBoolean("referenceLayout",true).putBoolean("manualCalibration",false);
         boolean fillCounter=replace||!marchReady();
+        if(fillCounter)e.putBoolean("manualMarch",false);
         if(replace)e.putBoolean("dry",true).putInt("nextPreset",0).putBoolean("mapVerified",false);
         JSONObject crops=layout.getJSONObject("crops");java.util.Iterator<String> keys=crops.keys();
         while(keys.hasNext()){
@@ -188,9 +206,8 @@ final class Config {
             if(i<presets.length()){
                 if(replace||p.getInt("presetX"+i,0)<=0||p.getInt("presetY"+i,0)<=0)
                     e.putInt("presetX"+i,geometry.x(presets.getJSONArray(i).getInt(0))).putInt("presetY"+i,geometry.y(presets.getJSONArray(i).getInt(1)));
-                if(replace||!p.contains("enabled"+i))e.putBoolean("enabled"+i,true);
             }else if(replace){
-                e.putInt("presetX"+i,0).putInt("presetY"+i,0).putBoolean("enabled"+i,false);
+                e.putInt("presetX"+i,0).putInt("presetY"+i,0);
             }
         }
         e.apply();
@@ -205,7 +222,10 @@ final class Config {
         try (FileOutputStream out = new FileOutputStream(file(key))) {
             if (!crop.compress(Bitmap.CompressFormat.PNG, 100, out)) throw new IOException("无法保存模板");
         } finally { if (crop != source) crop.recycle(); }
-        p.edit().putInt(key + "X", rect.centerX()).putInt(key + "Y", rect.centerY()).putFloat(key+"Scale",1f).putBoolean("manualCalibration",true).apply();
+        // Calibrating another control must not switch a verified map counter to OCR.
+        boolean manualMarch=key.equals("march_anchor")||p.getBoolean("manualMarch",p.getBoolean("manualCalibration",false));
+        p.edit().putInt(key + "X", rect.centerX()).putInt(key + "Y", rect.centerY()).putFloat(key+"Scale",1f)
+                .putBoolean("manualMarch",manualMarch).putBoolean("manualCalibration",true).apply();
     }
     String validate() {
         if (target().isEmpty()) return "请先在地图录入行军区域，绑定目标游戏";
@@ -215,21 +235,24 @@ final class Config {
     }
     String automaticError(){
         if(!mapVerified())return "请先连接游戏，核对真实地图的行军数字";
-        if (!has("header")) return "请录入集结页标题";
-        if (!has("rally_tab")) return "请补录战争页的集结标签，用于区分集结列表和详情页";
+        if (!activeRally()||rallyParallel()) {
+            if (!has("header")) return "请录入集结页标题";
+            if (!has("rally_tab")) return "请补录战争页的集结标签，用于区分集结列表和详情页";
+            if (!rallyReady()) return "请连接地图载入巨熊素材，或在高级设置补录巨熊标记";
+            if (!has("shortcut")&&!(has("alliance")&&has("war")))return "请录入红色集结入口，或联盟→战争→集结的完整路线";
+        }
         if (!has("deploy")) return "请录入出征按钮";
-        if (!rallyReady()) return "请连接地图载入巨熊素材，或在高级设置补录巨熊标记";
         if (!has("back")||!has("world")||!has("formation"))return "请补录返回箭头、野外按钮和出征页固定标记";
-        if (!has("shortcut")&&!(has("alliance")&&has("war")&&has("rally_tab")))return "请录入红色集结入口，或联盟→战争→集结的完整路线";
         if (activeRally()) {
             if (!activeRallyReady()) return "主动集结需要补录目标坐标区域或固定标识，以及目标集结按钮、发起集结按钮";
             int team=rallyTeam()-1;
             if(team<0||team>=SLOTS)return "主动集结队伍编号超出范围";
+            if(!enabled(team))return "请勾选主动发起的编队";
             if(!ready(team))return label(team)+" 还缺队伍标签位置，请按顺序取样";
         }
         int count = 0;
         for (int i = 0; i < SLOTS; i++) if (enabled(i)) {
-            if (!ready(i)) return label(i) + " 还缺预设编队位置";
+            if ((!activeRally() || rallyParallel() || i == rallyTeam()-1) && !ready(i)) return label(i) + " 还缺预设编队位置";
             count++;
         }
         if (activeRally() && rallyParallel() && count < 2)
@@ -240,6 +263,7 @@ final class Config {
         for (String key : new String[]{"header", "deploy", "bear_row", "join_row","join_reference","bear_reference","bear_label","march_anchor","rally_target_marker","rally_target_button","rally_start"}) file(key).delete();
         for(String[] entry:NAV)file(entry[0]).delete();
         SharedPreferences.Editor e = p.edit().remove("target").remove("width").remove("height").remove("referenceLayout").remove("manualCalibration").remove("rallySampleReady").remove("countLeft").remove("countRight").remove("countTop").remove("countBottom").remove("mapVerified").remove("lastMapUsed").remove("activeRally").remove("rallyParallel").remove("rallyTargetX").remove("rallyTargetY").remove("rallyTeam").remove("rallyCoordLeft").remove("rallyCoordTop").remove("rallyCoordRight").remove("rallyCoordBottom").putInt("nextPreset",0).putBoolean("dry",true);
+        e.remove("manualMarch");
         for (int i=0; i<SLOTS; i++) {
             file("leader"+i).delete(); file("bear"+i).delete(); file("join"+i).delete();
             file("preset_marker"+i).delete();

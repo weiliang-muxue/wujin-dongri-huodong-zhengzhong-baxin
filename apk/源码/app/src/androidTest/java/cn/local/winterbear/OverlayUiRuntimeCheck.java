@@ -61,6 +61,12 @@ public final class OverlayUiRuntimeCheck {
             Class<?> threadClass=Class.forName("android.app.ActivityThread");
             Object thread=threadClass.getMethod("systemMain").invoke(null);
             Context system=(Context)threadClass.getMethod("getSystemContext").invoke(thread);
+            // TextView.setEnabled queries the IME even for read-only buttons.
+            // The Android 11 headless runtime has only the layout-preview IME.
+            java.lang.reflect.Method stubIme=android.view.inputmethod.InputMethodManager.class
+                    .getDeclaredMethod("createStubInstance",int.class,Looper.class);
+            stubIme.setAccessible(true);
+            Object inputMethod=stubIme.invoke(null,0,Looper.getMainLooper());
             // The headless ART runner has no WindowManager binder. Supply only
             // display capabilities inside this test process to render Views.
             Class<?> managerType=Class.forName("android.view.IWindowManager");
@@ -82,6 +88,7 @@ public final class OverlayUiRuntimeCheck {
                         });
                 Context context=new ContextThemeWrapper(system.createConfigurationContext(configuration),android.R.style.Theme_Material){
                     @Override public Object getSystemService(String name){
+                        if(Context.INPUT_METHOD_SERVICE.equals(name))return inputMethod;
                         return Context.WINDOW_SERVICE.equals(name)?window:super.getSystemService(name);
                     }
                 };
@@ -90,10 +97,10 @@ public final class OverlayUiRuntimeCheck {
                 @SuppressWarnings("unchecked") SparseArray<ViewConfiguration> cached=(SparseArray<ViewConfiguration>)configurations.get(null);
                 cached.put((int)(100*context.getResources().getDisplayMetrics().density),new ViewConfiguration());
                 int[] chosen={-1};
-                PresetPicker presets=new PresetPicker(context,PresetOrder.ALL,value->chosen[0]=value);
+                PresetPicker presets=new PresetPicker(context,PresetOrder.FIRST_SIX,value->chosen[0]=value);
                 int pickerWidth=width-Ui.dp(context,40);
                 layout(presets,pickerWidth);
-                require(presets.selection()==PresetOrder.ALL,"Initial preset selection lost");
+                require(presets.selection()==PresetOrder.FIRST_SIX,"Initial preset selection lost");
                 for(int preset=1;preset<=6;preset++){
                     TextView choice=(TextView)text(presets,"第 "+preset+" 个");
                     require(choice.getHeight()>=Ui.dp(context,48),"Preset touch area too small at "+width+"/"+font+": "+choice.getHeight());
@@ -105,12 +112,46 @@ public final class OverlayUiRuntimeCheck {
                 require(chosen[0]==16&&presets.selection()==16&&presets.validateSelection(),"Chosen preset changed");
                 text(presets,"第 2 个").performClick();
                 require(presets.selection()==18,"Multiple preset selection lost");
-                text(presets,"全选").performClick();require(presets.selection()==63,"Select all failed");
+                text(presets,"全选").performClick();require(presets.selection()==PresetOrder.ALL,"Select all failed");
+                text(presets,"前6").performClick();require(presets.selection()==63,"First six failed");
                 text(presets,"清空").performClick();require(presets.selection()==0,"Clear selection failed");
                 text(presets,"第 2 个").performClick();text(presets,"第 5 个").performClick();
                 layout(presets,pickerWidth);
                 if(width==1080&&font==1f)save(presets,new File(output,"preset-picker.png"));
                 presetChecks++;
+                Config roleConfig = new Config(CompatibilityRuntimeCheck.preferences(), output,
+                        path -> { throw new java.io.FileNotFoundException(path); });
+                BearTeamPicker teams = new BearTeamPicker(context, roleConfig, true, null);
+                String inactive = "主动发起：选编队（当前只跟车）";
+                text(teams, inactive).performClick();
+                text(teams, "第 2 个").performClick();
+                require(roleConfig.activeRally() && roleConfig.rallyTeam()==2 && roleConfig.presetSelection()==63,
+                        "Selecting an already checked leader removed it");
+                require(roleConfig.rallyParallel() && !text(teams,"2 · 主动").isEnabled(),
+                        "Leader was offered as a follower");
+                text(teams,"全选").performClick();
+                require(!((android.widget.CheckBox)text(teams,"2 · 主动")).isChecked(),
+                        "Select all reused the leader");
+                text(teams,"前6").performClick();
+                text(teams,"主动发起：第 2 队（点此更换）").performClick();
+                text(teams,"第 12 个").performClick();
+                require(roleConfig.rallyParallel() && roleConfig.rallyTeam()==12 && roleConfig.presetSelection()==(61|2048),
+                        "Unselected leader did not join the selected teams");
+                text(teams,"前6").performClick();
+                require(roleConfig.rallyParallel() && roleConfig.presetSelection()==(63|2048),
+                        "Six followers should coexist with a separate leader");
+                text(teams,"清空").performClick();
+                require(roleConfig.activeRally() && !roleConfig.rallyParallel() && roleConfig.presetSelection()==2048,
+                        "Clearing followers lost the leader");
+                text(teams,"取消主动发起，只跟车").performClick();
+                text(teams,"前6").performClick();
+                require(!roleConfig.activeRally() && roleConfig.presetSelection()==63, "Follow-only was not restored");
+                BearTeamPicker draft = new BearTeamPicker(context, roleConfig, false, null);
+                text(draft,inactive).performClick();
+                text(draft,"第 3 个").performClick();
+                require(!roleConfig.activeRally() && draft.validateForStart(), "Unsubmitted overlay altered saved settings");
+                text(draft,"取消主动发起，只跟车").performClick();
+                require(text(draft,inactive)!=null && draft.validateForStart(),"Cancel did not restore follow-only");
                 int expectedHeight=-1,expectedCollapsed=-1;
                 for(String label:new String[]{"打熊","靶心","巨兽","野兽"}){
                     int[] calls=new int[3];
@@ -174,7 +215,7 @@ public final class OverlayUiRuntimeCheck {
                 }
             }
             System.out.println("ANDROID OVERLAY UI PASS: "+checks+" actual View layouts; pause/start/end/switch/fold callbacks; no game gestures");
-            System.out.println("ANDROID PRESET PICKER PASS: "+presetChecks+" layouts; single, multiple, empty selection and callbacks");
+            System.out.println("ANDROID PRESET PICKER PASS: "+presetChecks+" layouts; first six, all, clear, exclusive leader, parallel followers, draft and cancellation");
             System.out.println("ANDROID COLLAPSED STATUS PASS: "+statusChecks+" transitions; all activities, six widths and two font scales; fixed bounds and tap-to-expand");
         }catch(Throwable error){error.printStackTrace(System.out);System.exit(1);}
     }

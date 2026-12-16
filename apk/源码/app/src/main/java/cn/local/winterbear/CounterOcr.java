@@ -20,7 +20,8 @@ final class CounterOcr implements AutoCloseable,Matcher.Numbers {
     CounterOcr(){this(null);}
     CounterOcr(FeedbackVision.Assets assets){counter=assets==null?null:new MarchCounterVision(assets);}
     public int read(Bitmap screenshot,Rect region){
-        int[] pair=MarchCount.pairFromLines(text(screenshot,region));
+        int[] pair=counter==null?null:counter.readPair(screenshot,region);
+        if(pair==null)pair=MarchCount.pairFromLines(text(screenshot,region));
         lastCapacity=pair==null?-1:pair[1];
         return pair==null?-1:pair[0];
     }
@@ -28,8 +29,7 @@ final class CounterOcr implements AutoCloseable,Matcher.Numbers {
     public String text(Bitmap screenshot,Rect region){
         cn.local.automation.RecognitionWorker.checkCancelled();
         if(region.width()<12||region.height()<12||region.left<0||region.top<0||region.right>screenshot.getWidth()||region.bottom>screenshot.getHeight())return "";
-        int[] pair=counter==null?null:counter.readPair(screenshot,region);
-        if(pair!=null)return MarchCount.format(pair[0],pair[1]);
+        // Coordinates must never be interpreted as a march fraction.
         Bitmap crop=Bitmap.createBitmap(screenshot,region.left,region.top,region.width(),region.height());
         int w=Math.max(240,crop.getWidth());
         Bitmap scaled=Bitmap.createScaledBitmap(crop,w,Math.max(48,Math.round(crop.getHeight()*w/(float)crop.getWidth())),true);

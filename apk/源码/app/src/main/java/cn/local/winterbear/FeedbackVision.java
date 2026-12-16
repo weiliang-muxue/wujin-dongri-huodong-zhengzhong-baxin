@@ -142,7 +142,8 @@ final class FeedbackVision implements AutoCloseable {
         if(!frame.formation||frame.header||!ReferenceLayout.supported(width,height))return;
         if(frame.deploy){
             boolean complete=true;
-            for(boolean found:frame.savedPreset)complete&=found;
+            // This fallback only has templates for the first six slots.
+            for(int i=0;i<preset.length;i++)complete&=frame.savedPreset[i];
             if(complete)return;
         }
         int rows=Math.round(height*324f/width);
@@ -155,8 +156,10 @@ final class FeedbackVision implements AutoCloseable {
         try{
             Imgproc.resize(fullGray,gray,new Size(324,rows),0,0,Imgproc.INTER_AREA);
             Imgproc.resize(fullColor,color,new Size(324,rows),0,0,Imgproc.INTER_AREA);
-            List<Point> buttons=greenHits(gray,color,deploy,deployColor,new Rect(180,rows/2,144,rows-rows/2));
-            if(!frame.deploy&&buttons.size()==1){Point p=buttons.get(0);frame.deploy=true;frame.deployX=(int)Math.round(p.x*width/324);frame.deployY=(int)Math.round(p.y*height/rows);}
+            if(!frame.deploy){
+                List<Point> buttons=greenHits(gray,color,deploy,deployColor,new Rect(180,rows/2,144,rows-rows/2));
+                if(buttons.size()==1){Point p=buttons.get(0);frame.deploy=true;frame.deployX=(int)Math.round(p.x*width/324);frame.deployY=(int)Math.round(p.y*height/rows);}
+            }
             Point anchor=formationAnchor(gray,rows);if(anchor==null)return;
             int[] x={29,63,96,129,163,196};
             boolean automatic=config.p.getBoolean("referenceLayout",false)&&!config.p.getBoolean("manualCalibration",false);

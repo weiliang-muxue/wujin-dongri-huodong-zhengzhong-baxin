@@ -147,19 +147,14 @@ public final class BearService extends AccessibilityService {
         if(bullseye!=null)bullseye.pauseForTaskSelection();
     }
     Config config(){return config;}
-    int bearPresetSelection(){return config.presetSelection();}
     void startBearInGame(int presetSelection){startBearInGame(presetSelection,false,config.rallyTargetX(),config.rallyTargetY(),config.rallyTeam(),false);}
-    void startBearInGame(int presetSelection,boolean activeRally,int targetX,int targetY,int team){
-        startBearInGame(presetSelection,activeRally,targetX,targetY,team,false);
-    }
     void startBearInGame(int presetSelection,boolean activeRally,int targetX,int targetY,int team,boolean parallel){
         if(!PresetOrder.valid(presetSelection))throw new IllegalArgumentException("请至少选择一个有效编队");
         stopAllModes();
-        config.setPresetSelection(presetSelection);
-        config.setActiveRally(activeRally,targetX,targetY,team,parallel);
+        config.saveTeams(presetSelection, activeRally ? team : 0, parallel, targetX, targetY);
         if(config.mapVerified()){
-            String error=config.validate();
-            if(error!=null){setStatus(error);return;}
+            String error=config.automaticError();
+            if(error!=null){taskChooser.message("打熊设置",error);return;}
             prepareRun(false);
             final int token=generation;
             main.postDelayed(()->startInGameWhenReady(token,this::start,0),350);
@@ -205,12 +200,24 @@ public final class BearService extends AccessibilityService {
         if(error!=null)taskChooser.message("正中靶心",error);
     }
     @Override public void onTaskRemoved(Intent rootIntent){if(hunt!=null)hunt.stop();super.onTaskRemoved(rootIntent);}
-    private void start() {
+    private void start() { start(null); }
+    private void start(String verifiedApp) {
         if(picker!=null||capturing||checkingMap){setStatus("请先完成当前识别或取样");return;}
         String error=config.validate();if(error!=null){setStatus(error);return;}
         String foreground=activePackage();
-        if(!foreground.isEmpty()&&!foreground.equals(config.target())){setStatus("请先切回目标游戏");return;}
         if(!interactive()){setStatus("屏幕未点亮");return;}
+        if (!LiveMapCheck.eligible(foreground, getPackageName())
+                || (verifiedApp != null && !verifiedApp.equals(foreground))) {
+            setStatus("请在游戏野外地图点开始");
+            return;
+        }
+        if (LiveMapCheck.crossClient(config.target(), foreground)) {
+            pause("正在核对当前游戏地图");
+            flow.stop();
+            startAfterMapCheck = true;
+            beginMapCheck(foreground);
+            return;
+        }
         if(!PresetOrder.valid(config.presetSelection())){setStatus("请至少选择一个编队");return;}
         activateBear();
         try { matcher=new Matcher(config); } catch(Exception e){setStatus("图像组件无法启动："+e.getMessage());return;}
@@ -222,7 +229,7 @@ public final class BearService extends AccessibilityService {
         // startParallel excludes the active team from the follow rotation.
         // Reapplying the unfiltered selection would stop the suspended session.
         if(parallel){
-            int following=selection&~(1<<(config.rallyTeam()-1));
+            int following=PresetOrder.followers(selection, config.rallyTeam());
             // Recognition-only mode may have just the active team selected;
             // preserve a valid configuration while startParallel reserves it.
             if(PresetOrder.valid(following))selection=following;
@@ -325,6 +332,14 @@ public final class BearService extends AccessibilityService {
             if(x>0&&y>0)areas.add(new Box(x-overlayDp(20),y-overlayDp(16),x+overlayDp(20),y+overlayDp(16)));
         }
         Rect count=config.counterRect();if(count.width()>0)areas.add(new Box(count.left,count.top,count.right,count.bottom));
+        if(config.activeRally()){
+            Rect target=config.rallyCoordRect();
+            if(target.width()>0)areas.add(new Box(target.left,target.top,target.right,target.bottom));
+            for(String key:new String[]{"rally_target_marker","rally_target_button","rally_start"}){
+                int x=config.p.getInt(key+"X",0),y=config.p.getInt(key+"Y",0);
+                if(x>0&&y>0)areas.add(new Box(x-overlayDp(24),y-overlayDp(16),x+overlayDp(24),y+overlayDp(16)));
+            }
+        }
         for(int i=0;i<Config.SLOTS;i++){int x=config.p.getInt("presetX"+i,0),y=config.p.getInt("presetY"+i,0);if(x>0&&y>0)areas.add(new Box(x-20,y-20,x+20,y+20));}
         Box clear=FloatingGuard.place(bubbleBounds,new Box(screen.left+inset.left,screen.top+inset.top,screen.right-inset.right,screen.bottom-inset.bottom),areas,overlayDp(8));
         if(clear==null){
@@ -372,15 +387,14 @@ public final class BearService extends AccessibilityService {
         if(capturing||picker!=null||checkingMap)return;
         pause("正在截图…");
         String app=activePackage();
-        if(app.isEmpty()||app.equals(getPackageName())||app.startsWith("com.android.")||app.equals("android")){
+        if(!LiveMapCheck.eligible(app, getPackageName())){
             setStatus("请先打开真实游戏，再点悬浮窗顶部的识别或截取按钮");return;
         }
         if(config.target().isEmpty()&&!captureMode.equals("header")&&!captureMode.equals("march")&&!captureMode.equals("auto_map")){setStatus("请先连接游戏地图");return;}
-        if(!config.target().isEmpty()&&!app.equals(config.target())){setStatus("当前不是已绑定的游戏；可在设置清除后重新绑定");return;}
         if(captureMode.equals("auto_map")){
-            checkingMap=true;mapNavigationSteps=0;manualMapFallback=false;setStatus("正在读取真实地图 1/2…");
-            readMapFrame(generation,app,new LiveMapCheck(),0);return;
+            beginMapCheck(app);return;
         }
+        if(LiveMapCheck.crossClient(config.target(),app)){setStatus("请先在当前游戏连接地图，再取样");return;}
         int token=generation;String mode=captureMode;int slot=captureSlot;
         screenshot(bitmap->{
             if(token!=generation||!activePackage().equals(app)){bitmap.recycle();setStatus("截图期间页面已切换，请重新取样");return;}
@@ -390,13 +404,22 @@ public final class BearService extends AccessibilityService {
             openPicker(bitmap,mode,slot,app);
         },true,()->{});
     }
+    private void beginMapCheck(String app) {
+        checkingMap=true;
+        mapNavigationSteps=0;
+        manualMapFallback=false;
+        setStatus(LiveMapCheck.crossClient(config.target(),app) ? "正在确认新游戏入口的野外地图" : "正在读取真实地图 1/2…");
+        readMapFrame(generation,app,new LiveMapCheck(),0);
+    }
     private void readMapFrame(int token,String app,LiveMapCheck check,int attempt){
         if(token!=generation||!checkingMap||destroyed)return;
         if(!interactive()||!activePackage().equals(app)){finishMapCheck("游戏已切到后台，请回地图后重试",false);return;}
         if(!prepareAnalysisOverlay()){if(checkingMap)main.postDelayed(()->readMapFrame(token,app,check,attempt),250);return;}
         final long frameRevision=overlayRevision;
         final long capturedAt=SystemClock.elapsedRealtime();
-        final boolean returnToMap=startAfterMapCheck;
+        // A different client must prove its map before receiving even a Back gesture.
+        final boolean changingClient=LiveMapCheck.crossClient(config.target(),app);
+        final boolean returnToMap=startAfterMapCheck && !changingClient;
         screenshot(bitmap->{
             if(token!=generation||!checkingMap||destroyed){bitmap.recycle();return;}
             final int w=bitmap.getWidth(),h=bitmap.getHeight();
@@ -409,7 +432,11 @@ public final class BearService extends AccessibilityService {
                     if(!config.marchReady()||changed){
                         detection=Config.referenceProbe(this,w,h);reference=true;
                     }
-                    try(Matcher reader=new Matcher(detection)){reader.recoverToMap(returnToMap);reader.frame(bitmap);frame=reader.observe();}
+                    try(Matcher reader=new Matcher(detection)){
+                        reader.recoverToMap(returnToMap);
+                        reader.frame(bitmap);
+                        frame=reader.checkMap();
+                    }
                 }catch(CancellationException e){return;}
                 catch(Exception e){failure=e.getMessage()==null?"地图识别失败，请重试或手动框选行军":e.getMessage();}
                 final BearFlow.Frame result=frame;final String error=failure;final boolean referenceUsed=reference;
@@ -421,25 +448,31 @@ public final class BearService extends AccessibilityService {
                     if(result.navigationBack){
                         returnForMapCheck(result,w,h,token,app,check,attempt,capturedAt);return;
                     }
-                    if(check.accept(app,w,h,result.map,result.marchUsed,result.marchHidden,capturedAt,SystemClock.elapsedRealtime())){
+                    if(check.accept(app,w,h,result.map,result.marchUsed,result.marchCapacity,result.marchHidden,capturedAt,SystemClock.elapsedRealtime())){
                         try{
                             // Merge only after real screenshots match; keep existing manual samples and switches.
                             if(config.width()!=0&&(config.width()!=w||config.height()!=h))config.adaptReferenceLayout(w,h);
                             else config.fillMissingReferenceLayout(w,h);
                             if(referenceUsed&&!config.marchReady())throw new IllegalStateException("地图布局保存失败，请手动取样");
                             config.markMapVerified(app,w,h,result.marchUsed);
-                            checkingMap=false;manualMapFallback=false;captureMode="";config.p.edit().putBoolean("dry",false).apply();
+                            checkingMap=false;manualMapFallback=false;
+                            if ("auto_map".equals(captureMode)) config.p.edit().putBoolean("dry",false).apply();
+                            captureMode="";
                             setStatus(result.marchHidden?"已连接真实地图 · 未显示行军栏，运行时可直接尝试加入":"已连接游戏 · 实际读到 "+MarchCount.format(result.marchUsed,result.marchCapacity)+"，可开始跟车");
                             if(startAfterMapCheck){
                                 startAfterMapCheck=false;
-                                main.postDelayed(()->{if(token==generation&&!destroyed)start();},250);
+                                main.postDelayed(()->{if(token==generation&&!destroyed)start(app);},250);
                             }
                         }catch(Exception e){finishMapCheck("保存连接失败，请重试或手动取样",true);}
                         return;
                     }
-                    if(attempt>=3){finishMapCheck("未确认真实行军数字。请显示野外地图的行军栏后重试，或手动框选",true);return;}
+                    if(attempt>=3){
+                        if(changingClient)finishMapCheck("新入口未确认，请打开野外地图后重试",false);
+                        else finishMapCheck("未确认真实行军数字。请显示野外地图的行军栏后重试，或手动框选",true);
+                        return;
+                    }
                     setStatus(result.marchHidden?"已识别地图，无行军栏，正在再次确认…":result.map&&result.marchUsed>=0?"实际读到 "+MarchCount.format(result.marchUsed,result.marchCapacity)+"，正在再次确认…":"正在识别真实游戏地图…");
-                    main.postDelayed(()->readMapFrame(token,app,check,attempt+1),900);
+                    main.postDelayed(()->readMapFrame(token,app,check,attempt+1),550);
                 });
             },bitmap::recycle);
         },false,()->main.postDelayed(()->readMapFrame(token,app,check,attempt),250));
@@ -523,6 +556,7 @@ public final class BearService extends AccessibilityService {
         final int token=generation;final Matcher current=matcher;final long snapshotTime=SystemClock.elapsedRealtime();
         final MarchFlow.Phase phase=flow.phase;
         final int clockCount=flow.queueClockCount();
+        final Matcher.Scan scan=flow.needsMapEntry()?Matcher.Scan.FULL:Matcher.Scan.NO_ENTRY;
         final BearFlow.Frame hint=expiredObservation;expiredObservation=null;
         screenshot(bitmap->{
             if(token!=generation||!flow.running){bitmap.recycle();return;}
@@ -531,7 +565,7 @@ public final class BearService extends AccessibilityService {
             }
             worker.submit(()->{
                 BearFlow.Frame observed=null;String error=null;
-                try{current.frame(bitmap);observed=current.observe(phase,hint,clockCount);RecognitionWorker.checkCancelled();}catch(CancellationException e){return;}catch(Exception e){
+                try{current.frame(bitmap);observed=current.observe(phase,hint,clockCount,scan);RecognitionWorker.checkCancelled();}catch(CancellationException e){return;}catch(Exception e){
                     String stage=current==null?"初始化":current.stage();
                     android.util.Log.e("WinterBear",stage+"失败",e);
                     String detail=e.getMessage();
@@ -546,7 +580,7 @@ public final class BearService extends AccessibilityService {
                     if(failure!=null){pause("识别异常："+failure);return;}
                     if(!interactive()){pause("屏幕关闭，已暂停");return;}
                     if(!gameAvailable())return;
-                    if(previewCheck.accept(config.target(),config.width(),config.height(),result.map,result.marchUsed,result.marchHidden,snapshotTime,SystemClock.elapsedRealtime()))config.markMapVerified(config.target(),config.width(),config.height(),result.marchUsed);
+                    if(previewCheck.accept(config.target(),config.width(),config.height(),result.map,result.marchUsed,result.marchCapacity,result.marchHidden,snapshotTime,SystemClock.elapsedRealtime()))config.markMapVerified(config.target(),config.width(),config.height(),result.marchUsed);
                     result.ageMillis=SystemClock.elapsedRealtime()-snapshotTime;
                     BearFlow.Decision decision=flow.next(result,SystemClock.elapsedRealtime());setStatus(decision.message);
                     if(config.p.getInt("nextPreset",0)!=flow.nextPreset)config.p.edit().putInt("nextPreset",flow.nextPreset).apply();
@@ -642,6 +676,9 @@ public final class BearService extends AccessibilityService {
                 selection.mode(step[0]==1);
             }else if(mode.equals("march")){
                 instruction.setText(step[0]==0?"1 / 2  只框选地图左侧固定的“行军”文字，不要包含数字":"2 / 2  只框选完整的 x/N 数字，如 5/6 或 2/5，稍留边距；不要包含“行军”文字");selection.mode(false);
+            }else if(mode.equals("rally_coord")){
+                instruction.setText("框选目标卡片上的完整 X、Y 坐标，包含两组数字和中间的分隔符。");
+                selection.mode(false);
             }else{
                 instruction.setText(mode.equals("preset")?"点选顶部对应预设的白色旗帜中心；请保持编队栏在最左端。会同时保存旗帜样本。":"框选“"+captureLabel(mode,slot)+"”的固定文字或图标，避开数字、倒计时和角标");
                 selection.mode(mode.equals("preset"));

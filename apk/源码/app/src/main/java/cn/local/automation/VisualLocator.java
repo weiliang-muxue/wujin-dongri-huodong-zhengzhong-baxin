@@ -235,9 +235,20 @@ public final class VisualLocator {
             proposals=find(image,reference,area,Math.min(.55,threshold-.20),Math.max(24,limit*4),false);
         }finally{reference.release();}
         if(proposals.isEmpty())proposals=seed;
+        // A full-confidence, colour-verified button already meets the same
+        // contract at the observed size. Only ambiguous proposals need the
+        // neighbouring raster sizes. Text-only row matching keeps its ranking.
+        if(accepted!=null){
+            List<Match> unresolved=new ArrayList<>();
+            for(Match m:proposals){
+                if(m.confidence>=threshold&&accepted.test(m))merge(result,m,false);
+                else unresolved.add(m);
+            }
+            proposals=unresolved;
+        }
         // Independent raster rounding can change an otherwise identical row
         // by one pixel. Validate all neighbours at the original threshold.
-        for(int width=Math.max(8,first.width-1);width<=first.width+1;width++)
+        for(int width=Math.max(8,first.width-1);!proposals.isEmpty()&&width<=first.width+1;width++)
             for(int height=Math.max(8,first.height-1);height<=first.height+1;height++){
                 Mat scaled=new Mat();
                 try{

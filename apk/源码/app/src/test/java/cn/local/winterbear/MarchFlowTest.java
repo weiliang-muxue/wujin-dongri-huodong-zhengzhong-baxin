@@ -578,6 +578,46 @@ public class MarchFlowTest {
         assertEquals(Kind.WAIT,f.next(hidden,1200).kind);
         assertEquals(Kind.NAVIGATE,f.next(hidden,1900).kind);assertNotEquals(1,f.selectedPreset());
     }
+    @Test public void entryIsNeededOnlyOnAFrameThatMayNavigate(){
+        MarchFlow f=flow();
+        assertFalse(f.needsMapEntry());
+        BearFlow.Frame first=map(1);first.shortcutX=first.allianceX=0;
+        assertEquals(Kind.WAIT,f.next(first,1000).kind);
+        assertTrue(f.needsMapEntry());
+        assertEquals(Kind.NAVIGATE,f.next(map(1),1600).kind);
+        f.complete(true,1700);
+        assertTrue(f.needsMapEntry());
+        assertEquals(Kind.JOIN,f.next(list(),3000).kind);
+        f.complete(true,3100);
+        assertFalse(f.needsMapEntry());
+    }
+    @Test public void unexpectedFormationRequiresBothLandmarksAndReturnsWithoutSending(){
+        MarchFlow flow=flow();enter(flow,2);
+        BearFlow.Frame page=deploy();page.backX=52;page.backY=301;page.formation=false;
+        assertEquals(Kind.WAIT,flow.next(page,3000).kind);
+        page.formation=true;
+        assertEquals(Kind.BACK,flow.next(page,4100).kind);
+        flow.complete(true,4200);
+        assertEquals(Kind.JOIN,flow.next(list(),5400).kind);
+        assertEquals(0,flow.submitted);
+    }
+    @Test public void leaderOneIsExcludedAfterResumeAndAcrossTheWholeFollowBatch(){
+        MarchFlow f=flow();
+        f.setPresets(PresetOrder.FIRST_SIX);
+        f.startParallel(1000,"582,704",1);
+        enter(f,0);
+        f.suspend(1900,false);
+        f.setPresets(PresetOrder.followers(PresetOrder.FIRST_SIX,1));
+        assertTrue(f.canResumeTask(2100,true,true,"582,704",1));
+        f.resume(2100);
+        for(int slot=1;slot<=5;slot++)sendFromList(f,3000+slot*5000L,slot);
+        assertEquals(5,f.submitted);
+        assertEquals(MarchFlow.Phase.RETURN_MAP,f.phase);
+        f.next(map(0),34000);
+        f.next(map(0),35000);
+        assertEquals(Kind.NAVIGATE,f.next(map(0),35700).kind);
+        assertEquals(1,f.selectedPreset());
+    }
     @Test public void activeSpecialAndSixFollowersUseIndependentQuotas(){
         MarchFlow f=flow();f.startParallel(1000,"582,704",2);
         BearFlow.Frame target=map(0);target.rallyTargetText="582,704";target.rallyButtonX=320;target.rallyButtonY=610;

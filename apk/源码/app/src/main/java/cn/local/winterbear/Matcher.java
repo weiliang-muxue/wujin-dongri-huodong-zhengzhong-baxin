@@ -36,8 +36,8 @@ final class Matcher implements AutoCloseable {
     private Bitmap currentBitmap;
     private String stage="初始化";
     String stage(){return stage;}
-    private final FeedbackVision feedback;
-    private final CountdownVision countdown;
+    private FeedbackVision feedback;
+    private CountdownVision countdown;
     private HuntVision navigation;
     private SpecialMarchVision specialVision;
     private boolean recoverToMap;
@@ -49,8 +49,14 @@ final class Matcher implements AutoCloseable {
         this.config=config;
         this.counter=counter;
         if(!OpenCVLoader.initLocal()) throw new IllegalStateException("图像识别组件初始化失败");
-        feedback=new FeedbackVision(config);
-        countdown=new CountdownVision(config::openAsset);
+    }
+    // Map-only checks need no list, alert or clock assets.
+    private FeedbackVision feedback(){
+        if(feedback==null)feedback=new FeedbackVision(config);
+        return feedback;
+    }
+    private boolean manualMarch(){
+        return config.p.getBoolean("manualMarch",config.p.getBoolean("manualCalibration",false));
     }
     private boolean pixelsReady;
     // Normalized 540-wide maps shared by the map-panel detector and the march-timer
@@ -178,9 +184,17 @@ final class Matcher implements AutoCloseable {
         if(hits.isEmpty())return null;
         return hits.get(0);
     }
+    enum Scan { FULL, NO_ENTRY, MAP_CHECK }
     BearFlow.Frame observe(){return observe(null,null);}
     BearFlow.Frame observe(MarchFlow.Phase phase,BearFlow.Frame expired){return observe(phase,expired,-1);}
     BearFlow.Frame observe(MarchFlow.Phase phase,BearFlow.Frame expired,int clockCount) {
+        return observe(phase,expired,clockCount,Scan.FULL);
+    }
+    BearFlow.Frame checkMap(){
+        return observe(MarchFlow.Phase.MAP,null,-1,Scan.MAP_CHECK);
+    }
+    BearFlow.Frame observe(MarchFlow.Phase phase,BearFlow.Frame expired,int clockCount,Scan scan) {
+        boolean mapOnly=scan==Scan.MAP_CHECK;
         stage="识别页面";
         BearFlow.Frame f=new BearFlow.Frame();
         if(recoverToMap){
@@ -198,62 +212,91 @@ final class Matcher implements AutoCloseable {
         // Prove the map using its independent controls before searching for a
         // missing alliance title over half of a full-resolution map.
         boolean expectMap=phase==MarchFlow.Phase.MAP || phase==MarchFlow.Phase.RETURN_MAP;
-        Hit header=null,formation=null;
+        Hit header=null,formation=null,deploy=null;
+        boolean expectFormation=phase==MarchFlow.Phase.FORMATION||phase==MarchFlow.Phase.SEND
+                ||phase==MarchFlow.Phase.RALLY_FORMATION||phase==MarchFlow.Phase.RALLY_VERIFY
+                ||phase==MarchFlow.Phase.VERIFY;
         MarchPanel panel=expectMap?mapPanel():null;
+        if(mapOnly&&panel==null)return f;
         if(panel==null){
             header=nearConfigured("header");
-            if(header==null){
+            // Two independent controls and the leading flags must agree on this
+            // frame before skipping the map and wide alliance-title searches.
+            if(header==null&&expectFormation){
+                deploy=nearConfigured("deploy");
+                if(deploy!=null)formation=localFormation();
+            }
+            if(header==null&&formation==null){
                 if(!expectMap)panel=mapPanel();
-                if(panel==null)header=locate("header",new Rect(0,0,w*3/4,height/2));
+                if(panel==null)header=unique("header",new Rect(0,0,w*3/4,height/2));
             }
         }
         f.map=panel!=null;
-        if(config.activeRally()&&f.map){
+        if(!mapOnly&&config.activeRally()&&f.map){
             if(specialVision==null)specialVision=new SpecialMarchVision(config::openAsset);
             f.specialMarch=specialVision.read(mapGray,!panel.drawer);
         }
         // Parallel mode needs the target while the follow loop still owns MAP.
-        if(config.activeRally()&&f.map&&f.specialMarch==SpecialMarchState.Visibility.ABSENT){
-            Rect coord=config.rallyCoordRect();
-            if(coord.width()>=12)f.rallyTargetText=counter.text(currentBitmap,coord);
-            if(config.has("rally_target_marker")){
-                Hit marker=near("rally_target_marker",config.p.getInt("rally_target_markerX",0),config.p.getInt("rally_target_markerY",0));
-                f.rallyTargetMarker=marker!=null;
+        if(!mapOnly&&config.activeRally()&&f.map&&f.specialMarch==SpecialMarchState.Visibility.ABSENT
+                &&((phase==MarchFlow.Phase.MAP&&scan==Scan.FULL)||phase==MarchFlow.Phase.RALLY_TARGET||phase==null)){
+            // Avoid running coordinate OCR on scenery while waiting for a team.
+            Hit button=nearConfigured("rally_target_button");
+            if(button!=null){
+                f.rallyButtonX=button.x;f.rallyButtonY=button.y;
+                Rect coord=config.rallyCoordRect();
+                if(coord.width()>=12)f.rallyTargetText=counter.text(currentBitmap,coord);
+                if(config.has("rally_target_marker"))f.rallyTargetMarker=nearConfigured("rally_target_marker")!=null;
             }
-            Hit button=near("rally_target_button",config.p.getInt("rally_target_buttonX",0),config.p.getInt("rally_target_buttonY",0));
-            if(button!=null){f.rallyButtonX=button.x;f.rallyButtonY=button.y;}
         }
         if(config.activeRally()&&phase==MarchFlow.Phase.RALLY_DIALOG){
             Hit start=near("rally_start",config.p.getInt("rally_startX",0),config.p.getInt("rally_startY",0));
             if(start!=null){f.rallyStartX=start.x;f.rallyStartY=start.y;}
         }
         f.header=header!=null;
+        // The title can be obscured or a saved crop may belong to another
+        // client. A tab or a back arrow alone must never authorize a tap.
+        List<RallyOrder.Detection> verifiedRows=null;
+        if(!f.header&&!f.map&&(phase==MarchFlow.Phase.ENTER_LIST||phase==MarchFlow.Phase.FIND
+                ||phase==MarchFlow.Phase.RETURN_LIST)&&config.rallyReady()&&!config.customRallyReady()){
+            Hit tab=nearConfigured("rally_tab"),back=nearConfigured("back");
+            if(tab!=null&&back!=null&&tab.y>back.y){
+                List<RallyOrder.Detection> rows=standardRallies(w,height);
+                if(rows.stream().anyMatch(row->row.available&&row.joinY>tab.y)){
+                    verifiedRows=rows;
+                    f.header=true;f.rallyList=true;f.rallyX=tab.x;f.rallyY=tab.y;
+                    f.backX=back.x;f.backY=back.y;
+                }
+            }
+        }
         // A recognised rally page has no map counters or preset flags. Avoid
         // searching every absent template over this large screenshot.
-        if(f.header){
+        if(header!=null){
             Hit tab=locate("rally_tab",new Rect(0,header.y,w/2,Math.min(height,header.y+w/3)));
             if(tab!=null){f.rallyX=tab.x;f.rallyY=tab.y;f.rallyList=true;}
             Hit back=locate("back",new Rect(0,0,w/3,height/2));
             if(back!=null){f.backX=back.x;f.backY=back.y;}
-        }else{
+        }else if(verifiedRows==null){
             if(!f.map){
-                feedback.observe(gray,f,w,height);
+                if(formation!=null)feedback().observeErrors(gray,f,w,height);
+                else feedback().observe(gray,f,w,height);
                 if(f.troopOverflow||f.rallyTooLate)return f;
-                Hit deploy=locate("deploy",new Rect(w/2,height/2,w,height));
+                if(deploy==null)deploy=locate("deploy",new Rect(w/2,height/2,w,height));
                 f.deploy=deploy!=null;
                 if(deploy!=null){f.deployX=deploy.x;f.deployY=deploy.y;}
-                formation=locateFormation(new Rect(0,height/12,w*2/3,height*2/3));
+                if(formation==null)formation=locateFormation(new Rect(0,height/12,w*2/3,height*2/3));
                 f.formation|=formation!=null;
                 Hit back=locate("back",new Rect(0,0,w/3,height/2));
                 if(back!=null){f.backX=back.x;f.backY=back.y;}
-                Hit world=locate("world",new Rect(w*2/3,height*2/3,w,height));
-                if(world!=null){f.worldX=world.x;f.worldY=world.y;}
-                Hit war=nearConfigured("war");if(war!=null){f.warX=war.x;f.warY=war.y;}
+                if(!f.formation||!f.deploy){
+                    Hit world=locate("world",new Rect(w*2/3,height*2/3,w,height));
+                    if(world!=null){f.worldX=world.x;f.worldY=world.y;}
+                    Hit war=nearConfigured("war");if(war!=null){f.warX=war.x;f.warY=war.y;}
+                }
             }
         }
         if(f.map){
             Rect count=panel.counter(currentBitmap,w/540.);
-            boolean manualCounter=config.p.getBoolean("manualCalibration",false);
+            boolean manualCounter=manualMarch();
             if(!panel.drawer && !panel.countConflict && (count==null || manualCounter)){
                 Rect calibrated=calibratedMarchCounter(w,height);
                 if(calibrated!=null)count=calibrated;
@@ -270,12 +313,14 @@ final class Matcher implements AutoCloseable {
             }
             if(panel.allIdle)f.marchUsed=0;
             f.worldMapChrome=true;f.marchHidden=count==null && panel.absent();
+            if(mapOnly)return f;
             if(phase==MarchFlow.Phase.MAP && clockCount>0 && f.marchUsed==clockCount){
                 stage="读取行军队列倒计时";
                 f.queueClockSample=true;
                 f.queueRows=navigation.queueClocks(currentBitmap,mapGray,panel,clockCount);
                 return f;
             }
+            if(scan==Scan.NO_ENTRY)return f;
             if(phase!=null && (f.marchUsed>=f.marchCapacity ||(f.marchUsed<0 && !f.marchHidden)
                     || phase==MarchFlow.Phase.VERIFY || phase==MarchFlow.Phase.RETURN_MAP))return f;
             stage="识别地图入口";
@@ -283,7 +328,7 @@ final class Matcher implements AutoCloseable {
                 Hit alliance=near("alliance",expired.allianceX,expired.allianceY);
                 if(alliance!=null){f.allianceX=alliance.x;f.allianceY=alliance.y;return f;}
             }
-            Hit shortcut=expired!=null && expired.map && expired.shortcutX>0?near("shortcut",expired.shortcutX,expired.shortcutY):null;
+            Hit shortcut=expired!=null && expired.map && expired.shortcutX>0?near("shortcut",expired.shortcutX,expired.shortcutY):nearConfigured("shortcut");
             if(shortcut==null){
                 List<Hit> hits=find("shortcut",new Rect((int)(w*.8),(int)(height*.15),w,(int)(height*.8)),1);
                 if(!hits.isEmpty())shortcut=hits.get(0);
@@ -304,18 +349,18 @@ final class Matcher implements AutoCloseable {
                 f.savedPreset[i]=flag!=null;
                 if(flag!=null){f.presetX[i]=flag.x;f.presetY[i]=flag.y;}
             }
-            feedback.formation(gray,color,f,config.width(),config.height(),config);
+            feedback().formation(gray,color,f,config.width(),config.height(),config);
             PresetHighlight active=PresetHighlight.read(currentBitmap,f.savedPreset,i->f.presetX[i],i->f.presetY[i]);
             f.activePreset=active.slot;
             if(active.slot>=0){f.savedPreset[active.slot]=true;f.presetX[active.slot]=active.x;f.presetY[active.slot]=active.y;}
         }
         if(f.rallyList && !f.deploy && config.rallyReady() && !config.customRallyReady()) {
             stage="识别巨熊集结";
-            List<RallyOrder.Detection> detections=null;
-            if(expired!=null && expired.rallyList && !expired.rows.isEmpty()){
+            List<RallyOrder.Detection> detections=verifiedRows;
+            if(detections==null && expired!=null && expired.rallyList && !expired.rows.isEmpty()){
                 // The small matcher verifies both the bear and its green button on
                 // this image. Old positions only tell us whether it covered the rows.
-                List<RallyOrder.Detection> fresh=feedback.rallies(gray,color,w,height);
+                List<RallyOrder.Detection> fresh=feedback().rallies(gray,color,w,height);
                 if(!fresh.isEmpty() && expired.rows.stream().filter(r->r.available).allMatch(r->
                         fresh.stream().anyMatch(d->Math.hypot(d.joinX-r.x,d.joinY-r.y)<w*.04)))detections=fresh;
             }
@@ -349,8 +394,10 @@ final class Matcher implements AutoCloseable {
             for(int i=0;i<f.rows.size();i++){
                 BearFlow.Row row=f.rows.get(i);
                 int seconds=-1;
-                if(row.available&&row.x>0&&row.y>0)
+                if(row.available&&row.x>0&&row.y>0){
+                    if(countdown==null)countdown=new CountdownVision(config::openAsset);
                     seconds=countdown.read(gray,scaledWidth,row.x,row.y,scale);
+                }
                 f.rows.set(i,new BearFlow.Row(row.order,row.x,row.y,row.available,seconds));
             }
         }
@@ -382,7 +429,7 @@ final class Matcher implements AutoCloseable {
         // Alternate button artwork can expose another row even when the
         // primary template already found one. Check those candidates too,
         // without reading the targets that are already confirmed above.
-        List<RallyOrder.Detection> recorded=feedback.rallies(gray,color,w,height,detections);
+        List<RallyOrder.Detection> recorded=feedback().rallies(gray,color,w,height,detections);
         detections.removeIf(d->!d.available&&recorded.stream().anyMatch(r->Math.abs(d.x-r.x)<=rowDistance()&&Math.abs(d.y-r.y)<=rowDistance()));
         detections.addAll(recorded);
         return detections;
@@ -412,7 +459,7 @@ final class Matcher implements AutoCloseable {
     private Rect calibratedMarchCounter(int w,int height){
         Hit near=nearConfigured("march_anchor");
         if(near!=null)return marchCounter(near,"march_anchor");
-        if(!config.p.getBoolean("manualCalibration",false))return null;
+        if(!manualMarch())return null;
         Rect area=new Rect(0,0,(int)(w*.45),height/2);
         for(String key:new String[]{"march_anchor","march_anchor_core"}){
             List<Hit> hits=find(key,area,2);
@@ -446,9 +493,13 @@ final class Matcher implements AutoCloseable {
         List<Hit> hits=find("preset_marker"+i,new Rect(x-halfWidth-margin,y-halfHeight-margin,x+halfWidth+margin,y+halfHeight+margin),1);
         return hits.isEmpty()?null:hits.get(0);
     }
-    private Hit locateFormation(Rect region){
+    private Hit localFormation(){
         Hit local=nearConfigured("formation");
-        if(local!=null&&PresetHighlight.hasLeadingPair(i->presetNear(i,local)!=null))return local;
+        return local!=null&&PresetHighlight.hasLeadingPair(i->presetNear(i,local)!=null)?local:null;
+    }
+    private Hit locateFormation(Rect region){
+        Hit local=localFormation();
+        if(local!=null)return local;
         List<Hit> candidates=find("formation",region,4);candidates.sort(java.util.Comparator.comparingInt(h->h.x));
         for(Hit candidate:candidates){
             if(PresetHighlight.hasLeadingPair(i->presetNear(i,candidate)!=null))return candidate;
@@ -457,6 +508,9 @@ final class Matcher implements AutoCloseable {
     }
     Hit locate(String key,Rect region){
         Hit fixed=nearConfigured(key);if(fixed!=null)return fixed;
+        return unique(key,region);
+    }
+    private Hit unique(String key,Rect region){
         // Search the page region only after the quick local match misses. Multiple
         // lookalikes are ambiguous; never select an arbitrary one to click.
         // Manual calibration changes the saved template, not the relocation rules.
@@ -478,7 +532,7 @@ final class Matcher implements AutoCloseable {
         if(specialVision!=null)specialVision.close();
         if(navigation!=null)navigation.close();
         counter.close();currentBitmap=null;
-        feedback.close();
+        if(feedback!=null)feedback.close();
         if(gray!=null) { gray.release();gray=null; }
         if(color!=null){color.release();color=null;}
         if(mapSmall!=null){mapSmall.release();mapSmall=null;}
