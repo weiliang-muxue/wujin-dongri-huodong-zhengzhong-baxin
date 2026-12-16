@@ -505,10 +505,11 @@ public class MarchFlowTest {
         assertEquals(Kind.WAIT,f.next(nextTarget,10400).kind);
         assertEquals(Kind.JOIN,f.next(nextTarget,11100).kind);
     }
-    @Test public void activeRallyAcceptsTargetMarkerWithoutCoordinate(){
+    @Test public void activeRallyRejectsGenericMarkerWithoutCoordinate(){
         MarchFlow f=flow();f.dry=false;f.start(1000);f.startRally(1000,"582,704",1);
-        BearFlow.Frame target=map(5);target.rallyTargetMarker=true;target.rallyButtonX=300;target.rallyButtonY=600;
-        BearFlow.Decision join=f.next(target,1200);assertEquals(Kind.JOIN,join.kind);assertEquals(300,join.x);assertEquals(600,join.y);
+        BearFlow.Frame target=map(5);target.trapCard=true;target.rallyButtonX=300;target.rallyButtonY=600;
+        assertEquals(Kind.WAIT,f.next(target,1200).kind);
+        assertFalse(f.pending());
     }
     @Test public void activeRallyNeedsVisibleDeployButtonAfterPresetConfirmation(){
         MarchFlow f=flow();f.startRally(1000,"582,704",2);
@@ -523,7 +524,7 @@ public class MarchFlowTest {
     }
     @Test public void explicitWrongCoordinatesCannotBeOverriddenByGenericMarker(){
         MarchFlow f=flow();f.startRally(1000,"582,704",2);
-        BearFlow.Frame target=map(6);target.rallyTargetText="582,705";target.rallyTargetMarker=true;
+        BearFlow.Frame target=map(6);target.rallyTargetText="582,705";target.trapCard=true;
         target.rallyButtonX=320;target.rallyButtonY=610;
         assertEquals(Kind.WAIT,f.next(target,1200).kind);assertFalse(f.pending());
     }

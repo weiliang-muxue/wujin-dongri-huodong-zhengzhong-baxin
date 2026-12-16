@@ -21,6 +21,15 @@ import java.io.FileOutputStream;
 /** Measures and renders the actual shared Android controls without game input. */
 public final class OverlayUiRuntimeCheck {
     private static void require(boolean value,String message){if(!value)throw new AssertionError(message);}
+    // The off-screen runner can start before the display service is available.
+    // Disable elevation animation only on detached test controls.
+    private static void withoutElevation(View view){
+        view.setStateListAnimator(null);
+        if(view instanceof ViewGroup){
+            ViewGroup group=(ViewGroup)view;
+            for(int i=0;i<group.getChildCount();i++)withoutElevation(group.getChildAt(i));
+        }
+    }
     private static void layout(View view,int width){
         view.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED));
@@ -122,10 +131,11 @@ public final class OverlayUiRuntimeCheck {
                 Config roleConfig = new Config(CompatibilityRuntimeCheck.preferences(), output,
                         path -> { throw new java.io.FileNotFoundException(path); });
                 BearTeamPicker teams = new BearTeamPicker(context, roleConfig, true, null);
+                withoutElevation(teams);
                 String inactive = "主动发起：选编队（当前只跟车）";
                 text(teams, inactive).performClick();
                 text(teams, "第 2 个").performClick();
-                require(roleConfig.activeRally() && roleConfig.rallyTeam()==2 && roleConfig.presetSelection()==63,
+                require(roleConfig.activeRally() && roleConfig.rallyTeam()==2 && roleConfig.presetSelection()==127,
                         "Selecting an already checked leader removed it");
                 require(roleConfig.rallyParallel() && !text(teams,"2 · 主动").isEnabled(),
                         "Leader was offered as a follower");
@@ -135,7 +145,7 @@ public final class OverlayUiRuntimeCheck {
                 text(teams,"前6").performClick();
                 text(teams,"主动发起：第 2 队（点此更换）").performClick();
                 text(teams,"第 12 个").performClick();
-                require(roleConfig.rallyParallel() && roleConfig.rallyTeam()==12 && roleConfig.presetSelection()==(61|2048),
+                require(roleConfig.rallyParallel() && roleConfig.rallyTeam()==12 && roleConfig.presetSelection()==(63|2048),
                         "Unselected leader did not join the selected teams");
                 text(teams,"前6").performClick();
                 require(roleConfig.rallyParallel() && roleConfig.presetSelection()==(63|2048),
@@ -146,7 +156,18 @@ public final class OverlayUiRuntimeCheck {
                 text(teams,"取消主动发起，只跟车").performClick();
                 text(teams,"前6").performClick();
                 require(!roleConfig.activeRally() && roleConfig.presetSelection()==63, "Follow-only was not restored");
+                text(teams,inactive).performClick();
+                text(teams,"第 1 个").performClick();
+                require(roleConfig.rallyTeam()==1 && roleConfig.presetSelection()==127 &&
+                        ((android.widget.CheckBox)text(teams,"第 7 个")).isChecked(), "Missing sixth follower");
+                text(teams,"第 7 个").performClick();
+                require(roleConfig.presetSelection()==63, "Can't deselect 7");
+                text(teams,"前6").performClick();
+                require(roleConfig.presetSelection()==127, "First six should mean followers 2-7");
+                text(teams,"取消主动发起，只跟车").performClick();
+                require(roleConfig.presetSelection()==63,"Cancel should restore 1–6");
                 BearTeamPicker draft = new BearTeamPicker(context, roleConfig, false, null);
+                withoutElevation(draft);
                 text(draft,inactive).performClick();
                 text(draft,"第 3 个").performClick();
                 require(!roleConfig.activeRally() && draft.validateForStart(), "Unsubmitted overlay altered saved settings");

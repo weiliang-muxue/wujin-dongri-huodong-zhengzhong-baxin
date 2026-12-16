@@ -28,7 +28,7 @@ final class PresetPicker extends LinearLayout {
         addView(heading, new LayoutParams(-1, -2));
         title = Ui.text(context, "使用编队", 16, Ui.TEXT);
         heading.addView(title, new LayoutParams(0, -2, 1));
-        Button first = Ui.button(context, heading, "前6", false, () -> select(PresetOrder.FIRST_SIX));
+        Button first = Ui.button(context, heading, "前6", false, () -> select(PresetOrder.firstSixFollowers(leader)));
         Button all = Ui.button(context, heading, "全选", false, () -> select(PresetOrder.ALL));
         Button clear = Ui.button(context, heading, "清空", false, () -> select(0));
         shortcuts = new Button[]{first, all, clear};

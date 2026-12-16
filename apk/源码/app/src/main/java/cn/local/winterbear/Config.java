@@ -35,6 +35,7 @@ final class Config {
             p.edit().putInt("selectionSchema",2).putBoolean("dry",true).apply();
         }
         if(p.getInt("marchSchema",0)<1)p.edit().putInt("marchSchema",1).putBoolean("dry",true).apply();
+        migrateTeamDefaults();
         if(width()==1080&&height()==2400&&p.getInt("assetSchema",0)<2){
             try{fillMissingReferenceLayout();p.edit().putInt("assetSchema",2).apply();}catch(Exception ignored){}
         }
@@ -77,9 +78,17 @@ final class Config {
     boolean enabled(int slot) { return p.getBoolean("enabled" + slot, PresetOrder.containsTeam(PresetOrder.FIRST_SIX, slot + 1)); }
     boolean activeRally() { return p.getBoolean("activeRally", false); }
     boolean rallyParallel() { return p.getBoolean("rallyParallel", false); }
-    int rallyTargetX() { return p.getInt("rallyTargetX", 582); }
-    int rallyTargetY() { return p.getInt("rallyTargetY", 704); }
+    int rallyTargetX() { return p.getInt("rallyTargetX", -1); }
+    int rallyTargetY() { return p.getInt("rallyTargetY", -1); }
     int rallyTeam() { return p.getInt("rallyTeam", 1); }
+    void migrateTeamDefaults() {
+        if(p.getBoolean("sixFollowers",false))return;
+        // Only expand the old 1 + 5 default once. A later manual deselection persists.
+        if(activeRally() && rallyParallel() && presetSelection()==PresetOrder.FIRST_SIX
+                && PresetOrder.containsTeam(PresetOrder.FIRST_SIX,rallyTeam())) {
+            saveTeams(PresetOrder.FIRST_SIX | (1 << PresetOrder.SEVENTH_SLOT),rallyTeam(),true,rallyTargetX(),rallyTargetY());
+        } else p.edit().putBoolean("sixFollowers",true).apply();
+    }
     void saveTeams(int selection, int leader, boolean parallel, int x, int y) {
         if (leader != 0 && !PresetOrder.containsTeam(selection, leader))
             throw new IllegalArgumentException("主动队必须属于本次编队");
@@ -90,16 +99,12 @@ final class Config {
             writeSelection(edit, selection);
             if (together) edit.putInt("nextPreset", PresetOrder.next(following, 0));
         }
-        edit.putBoolean("activeRally", leader != 0).putInt("rallyTeam", leader == 0 ? rallyTeam() : leader)
+        edit.putBoolean("sixFollowers",true).putBoolean("activeRally", leader != 0).putInt("rallyTeam", leader == 0 ? rallyTeam() : leader)
                 .putBoolean("rallyParallel", together).putInt("rallyTargetX", x).putInt("rallyTargetY", y).apply();
     }
-    Rect rallyCoordRect(){return new Rect(p.getInt("rallyCoordLeft",0),p.getInt("rallyCoordTop",0),p.getInt("rallyCoordRight",0),p.getInt("rallyCoordBottom",0));}
-    boolean rallyIdentityReady(){
-        Rect r=rallyCoordRect();
-        return (r.width()>=12&&r.height()>=12&&r.left>=0&&r.top>=0&&r.right<=width()&&r.bottom<=height())
-                ||has("rally_target_marker");
+    private boolean bearPresetReady(int slot) {
+        return slot == PresetOrder.SEVENTH_SLOT || ready(slot);
     }
-    boolean activeRallyReady(){return rallyIdentityReady()&&has("rally_target_button")&&has("rally_start");}
     int presetSelection() {
         int selection=0;
         for(int preset=0;preset<SLOTS;preset++){
@@ -125,10 +130,6 @@ final class Config {
     static String captureLabel(String mode,int slot){
         if(mode.equals("auto_map"))return "自动连接游戏地图";
         if(mode.equals("march"))return "地图行军文字与 x/N 数字";
-        if(mode.equals("rally_coord"))return "主动集结：目标坐标文字";
-        if(mode.equals("rally_target_marker"))return "主动集结：目标卡片标题或固定标识（可选）";
-        if(mode.equals("rally_target_button"))return "主动集结：目标卡片“集结”按钮";
-        if(mode.equals("rally_start"))return "主动集结：“发起集结”按钮";
         if(mode.equals("rally"))return "巨熊标记与加入按钮";
         if(mode.equals("preset"))return "顶部第 "+(slot+1)+" 个预设旗帜";
         if(mode.equals("header"))return "集结页标题";
@@ -244,15 +245,15 @@ final class Config {
         if (!has("deploy")) return "请录入出征按钮";
         if (!has("back")||!has("world")||!has("formation"))return "请补录返回箭头、野外按钮和出征页固定标记";
         if (activeRally()) {
-            if (!activeRallyReady()) return "主动集结需要补录目标坐标区域或固定标识，以及目标集结按钮、发起集结按钮";
+            if (rallyTargetX()<0 || rallyTargetX()>9999 || rallyTargetY()<0 || rallyTargetY()>9999) return "请填写陷阱的地图 X、Y 坐标";
             int team=rallyTeam()-1;
             if(team<0||team>=SLOTS)return "主动集结队伍编号超出范围";
             if(!enabled(team))return "请勾选主动发起的编队";
-            if(!ready(team))return label(team)+" 还缺队伍标签位置，请按顺序取样";
+            if(!bearPresetReady(team))return label(team)+" 还缺队伍标签位置，请按顺序取样";
         }
         int count = 0;
         for (int i = 0; i < SLOTS; i++) if (enabled(i)) {
-            if ((!activeRally() || rallyParallel() || i == rallyTeam()-1) && !ready(i)) return label(i) + " 还缺预设编队位置";
+            if ((!activeRally() || rallyParallel() || i == rallyTeam()-1) && !bearPresetReady(i)) return label(i) + " 还缺预设编队位置";
             count++;
         }
         if (activeRally() && rallyParallel() && count < 2)

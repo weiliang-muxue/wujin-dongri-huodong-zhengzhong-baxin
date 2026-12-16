@@ -4,9 +4,13 @@ JDK 17、Gradle 8.9、Android SDK 35 extension 15、Build Tools 35.0.0。设置 
 
 构建：`gradlew.bat :app:testEngine :app:assembleRelease :app:lintRelease`。
 
-全部验证通过后，将 app/build/outputs/apk/release/app-release.apk 复制到上一级，命名为 无尽冬日助手-2.1.25.apk。
+全部验证通过后，将 app/build/outputs/apk/release/app-release.apk 复制到上一级，命名为 无尽冬日助手-2.1.26.apk。
 
-检查成品使用 `python tools/verify_android_package.py ../无尽冬日助手-2.1.25.apk --version 2.1.25`。另用 Android Build Tools 的 `apksigner verify --print-certs` 与 `zipalign -c -P 16 -v 4` 校验签名及对齐。任何回归或成品校验失败均应停止交付。此脚本的素材和文案检查不能替代流程回归或手机实测。
+检查成品使用 `python tools/verify_android_package.py ../无尽冬日助手-2.1.26.apk --version 2.1.26`。另用 Android Build Tools 的 `apksigner verify --print-certs` 与 `zipalign -c -P 16 -v 4` 校验签名及对齐。任何回归或成品校验失败均应停止交付。此脚本的素材和文案检查不能替代流程回归或手机实测。
+
+### 2.1.26 主动队和地图坐标
+
+PresetOrder.firstSixFollowers 跳过主动编号，默认补足六支跟车队。存档仅在首次升级且符合旧版默认组合时补第七队。Matcher 按当帧前六面旗帜的位置核对第七面旗帜。RallyRoute 通过底部地图坐标和实际拖动后的坐标差来估算移动方向，RallyWords 核对陷阱和按钮文字。主动集结不再读取手动框选的坐标及按钮图。RallyRouteTest 覆盖模拟地图移动和设置异常，BearClientReplayCheck 覆盖第七面旗帜和遮挡。实测限制见项目根目录的第十五轮记录。
 
 ### 2.1.25 选队与入口切换
 

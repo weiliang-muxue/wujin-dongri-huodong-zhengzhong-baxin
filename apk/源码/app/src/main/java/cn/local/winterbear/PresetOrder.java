@@ -5,6 +5,18 @@ final class PresetOrder {
     static final int COUNT = 12;
     static final int ALL = (1 << COUNT) - 1;
     static final int FIRST_SIX = (1 << 6) - 1;
+    static final int SEVENTH_SLOT = 6; // zero based
+
+    static int firstSixFollowers(int leader) {
+        int following = followers(FIRST_SIX, leader);
+        return following == FIRST_SIX ? following : following | (1 << SEVENTH_SLOT);
+    }
+
+    static int changeLeader(int following, int previous, int leader) {
+        if (following == firstSixFollowers(previous)) return firstSixFollowers(leader);
+        if (leader == 0 && previous != 0) return following | (1 << (previous - 1));
+        return followers(following, leader);
+    }
 
     static boolean containsTeam(int mask, int team) {
         return team >= 1 && team <= COUNT && (mask & (1 << (team - 1))) != 0;

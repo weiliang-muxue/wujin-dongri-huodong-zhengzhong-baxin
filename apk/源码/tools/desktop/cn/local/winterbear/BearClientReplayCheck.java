@@ -48,7 +48,20 @@ public final class BearClientReplayCheck {
             } else if (second == 69 || second == 87 || second == 96) {
                 BearFlow.Frame page = matcher.observe(MarchFlow.Phase.FORMATION, null);
                 require(page.formation && page.deploy && !page.map && !page.header, tag);
-                for (int slot = 0; slot < 6; slot++) require(page.savedPreset[slot], tag + " flag " + slot);
+                for (int slot = 0; slot < 7; slot++) require(page.savedPreset[slot], tag + " flag " + (slot+1));
+                require(page.presetX[6] > width*.68 && page.presetX[6] < width*.75, tag + " seventh flag");
+                if(second==69){
+                    java.awt.Graphics2D mask=frame.image.createGraphics();
+                    try{
+                        int r=width/25;
+                        mask.setColor(java.awt.Color.DARK_GRAY);
+                        mask.fillRect(page.presetX[6]-r,page.presetY[6]-r,2*r,2*r);
+                    }finally{mask.dispose();}
+                    matcher.frame(frame);
+                    BearFlow.Frame obscured=matcher.observe(MarchFlow.Phase.FORMATION,null);
+                    require(obscured.formation && !obscured.savedPreset[6] && obscured.activePreset!=6,
+                            tag+" must not extrapolate a covered seventh flag");
+                }
             } else {
                 BearFlow.Frame page = matcher.observe(MarchFlow.Phase.ENTER_LIST, null);
                 require(page.header && page.rallyList, tag);

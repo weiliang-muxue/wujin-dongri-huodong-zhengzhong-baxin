@@ -41,7 +41,7 @@ final class BearTeamPicker extends LinearLayout {
     }
 
     private void choose(int team) {
-        int selected = team == 0 ? allTeams() : presets.selection();
+        int selected = PresetOrder.changeLeader(presets.selection(), leader, team);
         leader = team;
         presets.showFollowers(selected, leader);
         setPicking(false);

@@ -6,7 +6,7 @@ import java.util.List;
 /** Shared observation and decision types. Runtime logic lives in MarchFlow. */
 public final class BearFlow {
     public static final int SLOTS = PresetOrder.COUNT;
-    public enum Kind { WAIT, JOIN, PRESET, DEPLOY, SCROLL, PAUSE, NAVIGATE, BACK }
+    public enum Kind { WAIT, JOIN, PRESET, DEPLOY, SCROLL, PAN, PAUSE, NAVIGATE, BACK }
     public static final class Row {
         public final int order, x, y;
         public final boolean available;
@@ -31,7 +31,9 @@ public final class BearFlow {
         /** Ordinary march capacity read from the same x/N counter (2/5 → 5). */
         public int marchCapacity=MarchCount.DEFAULT_CAPACITY;
         public String rallyTargetText="";
-        public boolean rallyTargetMarker;
+        public int screenWidth,screenHeight;
+        public String mapCentre="";
+        public boolean trapCard;
         public int rallyButtonX,rallyButtonY,rallyStartX,rallyStartY;
         public int shortcutX,shortcutY,allianceX,allianceY,warX,warY,rallyX,rallyY,worldX,worldY,backX,backY;
         public final boolean[] savedPreset=new boolean[SLOTS];

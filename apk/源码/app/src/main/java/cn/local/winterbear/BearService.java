@@ -255,7 +255,7 @@ public final class BearService extends AccessibilityService {
         if(moreButton!=null)moreButton.setVisibility(View.GONE);
         int session=generation;
         main.postDelayed(()->{if(session==generation&&flow.running)pause("已达到本次运行时长");},flow.remainingMillis(SystemClock.elapsedRealtime()));
-        setStatus(parallel?"1 队主动集结 + 其余队伍跟车 · 目标 "+config.rallyTargetX()+","+config.rallyTargetY()
+        setStatus(parallel?"第 "+config.rallyTeam()+" 队主动，"+Integer.bitCount(selection)+" 队跟车 · "+rallyTarget
                 :activeRally?"主动集结 · 目标 "+config.rallyTargetX()+","+config.rallyTargetY()
                 :flow.dry?"只识别模式 · 检查行军 x/N":resuming?"继续当前跟车流程":"开始检查实际行军空位");cycle();
     }
@@ -332,14 +332,8 @@ public final class BearService extends AccessibilityService {
             if(x>0&&y>0)areas.add(new Box(x-overlayDp(20),y-overlayDp(16),x+overlayDp(20),y+overlayDp(16)));
         }
         Rect count=config.counterRect();if(count.width()>0)areas.add(new Box(count.left,count.top,count.right,count.bottom));
-        if(config.activeRally()){
-            Rect target=config.rallyCoordRect();
-            if(target.width()>0)areas.add(new Box(target.left,target.top,target.right,target.bottom));
-            for(String key:new String[]{"rally_target_marker","rally_target_button","rally_start"}){
-                int x=config.p.getInt(key+"X",0),y=config.p.getInt(key+"Y",0);
-                if(x>0&&y>0)areas.add(new Box(x-overlayDp(24),y-overlayDp(16),x+overlayDp(24),y+overlayDp(16)));
-            }
-        }
+        if(config.activeRally())areas.add(new Box(screen.width()/4,screen.height()-screen.width()/3,
+                screen.width()*3/4,screen.height()));
         for(int i=0;i<Config.SLOTS;i++){int x=config.p.getInt("presetX"+i,0),y=config.p.getInt("presetY"+i,0);if(x>0&&y>0)areas.add(new Box(x-20,y-20,x+20,y+20));}
         Box clear=FloatingGuard.place(bubbleBounds,new Box(screen.left+inset.left,screen.top+inset.top,screen.right-inset.right,screen.bottom-inset.bottom),areas,overlayDp(8));
         if(clear==null){
@@ -605,7 +599,15 @@ public final class BearService extends AccessibilityService {
         }
         if(flow.expired(SystemClock.elapsedRealtime())){pause("已达到本次运行时长");return;}
         Path path=new Path();long duration;float x1,y1,x2,y2;
-        if(decision.kind==BearFlow.Kind.SCROLL){
+        if(decision.kind==BearFlow.Kind.PAN){
+            float cx=config.width()*.585f,cy=config.height()*.5f;
+            x1=cx-decision.x/2f;y1=cy-decision.y/2f;x2=x1+decision.x;y2=y1+decision.y;
+            if(Math.hypot(decision.x,decision.y)>config.width()*.47||Math.min(x1,x2)<config.width()*.36
+                    ||Math.max(x1,x2)>config.width()*.81||Math.min(y1,y2)<1||Math.max(y1,y2)>=config.height()){
+                pause("地图拖动范围异常，请重新定位");return;
+            }
+            path.moveTo(x1,y1);path.lineTo(x2,y2);duration=550;
+        }else if(decision.kind==BearFlow.Kind.SCROLL){
             float[] swipe=BearOverlayGuard.nextPagePath(config.width(),config.height(),bubbleBounds,overlayDp(8));
             if(swipe==null){deferObstructedGesture();return;}
             x1=swipe[0];y1=swipe[1];x2=swipe[2];y2=swipe[3];
@@ -676,9 +678,6 @@ public final class BearService extends AccessibilityService {
                 selection.mode(step[0]==1);
             }else if(mode.equals("march")){
                 instruction.setText(step[0]==0?"1 / 2  只框选地图左侧固定的“行军”文字，不要包含数字":"2 / 2  只框选完整的 x/N 数字，如 5/6 或 2/5，稍留边距；不要包含“行军”文字");selection.mode(false);
-            }else if(mode.equals("rally_coord")){
-                instruction.setText("框选目标卡片上的完整 X、Y 坐标，包含两组数字和中间的分隔符。");
-                selection.mode(false);
             }else{
                 instruction.setText(mode.equals("preset")?"点选顶部对应预设的白色旗帜中心；请保持编队栏在最左端。会同时保存旗帜样本。":"框选“"+captureLabel(mode,slot)+"”的固定文字或图标，避开数字、倒计时和角标");
                 selection.mode(mode.equals("preset"));
@@ -710,12 +709,6 @@ public final class BearService extends AccessibilityService {
                     config.saveCrop("join_row",bitmap,joinRect);
                     config.p.edit().putInt("rowJoinDx",join.x-bear.centerX()).putInt("rowJoinDy",join.y-bear.centerY())
                         .putBoolean("rallySampleReady",true).apply();
-                }else if(mode.equals("rally_coord")){
-                    Rect coord=selection.rect();validateCrop(bitmap,coord);
-                    if(coord.width()>bitmap.getWidth()*.35||coord.height()>bitmap.getHeight()*.12)
-                        throw new IllegalArgumentException("坐标区域过大，请只框选目标卡片上的坐标文字");
-                    config.p.edit().putInt("rallyCoordLeft",coord.left).putInt("rallyCoordTop",coord.top)
-                            .putInt("rallyCoordRight",coord.right).putInt("rallyCoordBottom",coord.bottom).apply();
                 }else if(mode.equals("preset")){
                     Point point=selection.point();int radius=Math.max(16,bitmap.getWidth()/55);
                     Rect marker=new Rect(Math.max(0,point.x-radius),Math.max(0,point.y-radius),Math.min(bitmap.getWidth(),point.x+radius),Math.min(bitmap.getHeight(),point.y+radius));

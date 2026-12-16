@@ -28,6 +28,7 @@ final class Matcher implements AutoCloseable {
     interface Numbers {
         int read(Bitmap screenshot,Rect region);
         default String text(Bitmap screenshot,Rect region){return "";}
+        default List<RallyWords.Line> controls(Bitmap screenshot,Rect region){return java.util.Collections.emptyList();}
         /** Denominator of the last complete read(); annotated replays keep the historical 6. */
         default int capacity(){return MarchCount.DEFAULT_CAPACITY;}
         void close();
@@ -211,7 +212,18 @@ final class Matcher implements AutoCloseable {
         int w=config.width(),height=config.height();
         // Prove the map using its independent controls before searching for a
         // missing alliance title over half of a full-resolution map.
-        boolean expectMap=phase==MarchFlow.Phase.MAP || phase==MarchFlow.Phase.RETURN_MAP;
+        f.screenWidth=w;f.screenHeight=height;
+        if(config.activeRally() && (phase==MarchFlow.Phase.RALLY_CARD||phase==MarchFlow.Phase.RALLY_DIALOG)){
+            stage=phase==MarchFlow.Phase.RALLY_CARD?"核对陷阱和集结按钮":"确认发起集结窗口";
+            List<RallyWords.Line> text=counter.controls(currentBitmap,new Rect(w/20,height/6,w*19/20,height*5/6));
+            if(phase==MarchFlow.Phase.RALLY_CARD)RallyWords.card(text,f);
+            else RallyWords.dialog(text,f);
+            if(f.trapCard||f.rallyStartX>0)return f;
+            // If the card did not open, a clean map is needed to resume following.
+            f.map=mapPanel()!=null;
+            return f;
+        }
+        boolean expectMap=phase==MarchFlow.Phase.MAP || phase==MarchFlow.Phase.RETURN_MAP || phase==MarchFlow.Phase.RALLY_TARGET;
         Hit header=null,formation=null,deploy=null;
         boolean expectFormation=phase==MarchFlow.Phase.FORMATION||phase==MarchFlow.Phase.SEND
                 ||phase==MarchFlow.Phase.RALLY_FORMATION||phase==MarchFlow.Phase.RALLY_VERIFY
@@ -236,21 +248,14 @@ final class Matcher implements AutoCloseable {
             if(specialVision==null)specialVision=new SpecialMarchVision(config::openAsset);
             f.specialMarch=specialVision.read(mapGray,!panel.drawer);
         }
-        // Parallel mode needs the target while the follow loop still owns MAP.
-        if(!mapOnly&&config.activeRally()&&f.map&&f.specialMarch==SpecialMarchState.Visibility.ABSENT
-                &&((phase==MarchFlow.Phase.MAP&&scan==Scan.FULL)||phase==MarchFlow.Phase.RALLY_TARGET||phase==null)){
-            // Avoid running coordinate OCR on scenery while waiting for a team.
-            Hit button=nearConfigured("rally_target_button");
-            if(button!=null){
-                f.rallyButtonX=button.x;f.rallyButtonY=button.y;
-                Rect coord=config.rallyCoordRect();
-                if(coord.width()>=12)f.rallyTargetText=counter.text(currentBitmap,coord);
-                if(config.has("rally_target_marker"))f.rallyTargetMarker=nearConfigured("rally_target_marker")!=null;
+        if(!mapOnly&&phase==MarchFlow.Phase.RALLY_TARGET&&f.map&&!config.dry()){
+            if(f.specialMarch==SpecialMarchState.Visibility.ABSENT){
+                stage="读取野外地图中心坐标";
+                // Bottom anchored. Exclude alliance chat and the march drawer.
+                f.mapCentre=counter.text(currentBitmap,new Rect(w*33/100,height-w*34/100,
+                        w*64/100,height-w*25/100));
             }
-        }
-        if(config.activeRally()&&phase==MarchFlow.Phase.RALLY_DIALOG){
-            Hit start=near("rally_start",config.p.getInt("rally_startX",0),config.p.getInt("rally_startY",0));
-            if(start!=null){f.rallyStartX=start.x;f.rallyStartY=start.y;}
+            return f;
         }
         f.header=header!=null;
         // The title can be obscured or a saved crop may belong to another
@@ -350,6 +355,7 @@ final class Matcher implements AutoCloseable {
                 if(flag!=null){f.presetX[i]=flag.x;f.presetY[i]=flag.y;}
             }
             feedback().formation(gray,color,f,config.width(),config.height(),config);
+            if(f.formation && f.deploy && !f.savedPreset[PresetOrder.SEVENTH_SLOT]) locateSeventhFlag(f);
             PresetHighlight active=PresetHighlight.read(currentBitmap,f.savedPreset,i->f.presetX[i],i->f.presetY[i]);
             f.activePreset=active.slot;
             if(active.slot>=0){f.savedPreset[active.slot]=true;f.presetX[active.slot]=active.x;f.presetY[active.slot]=active.y;}
@@ -480,6 +486,45 @@ final class Matcher implements AutoCloseable {
         org.opencv.core.Rect area=VisualAnchor.near(new VisualAnchor(march.x,march.y,q,1.0/label.cols()),count.left-x,count.top-y,count.right-x,count.bottom-y);
         return new Rect((int)Math.floor(area.x-centerError),(int)Math.floor(area.y-centerError),
                 (int)Math.ceil(area.x+area.width+centerError),(int)Math.ceil(area.y+area.height+centerError));
+    }
+    // The seventh slot has the same flag icon, but its name can be anything.
+    // Use the measured row only to narrow the search. Never tap an extrapolated point.
+    private void locateSeventhFlag(BearFlow.Frame frame) {
+        int index=PresetOrder.SEVENTH_SLOT,first=-1,last=-1,visible=0;
+        for(int i=0;i<index;i++) if(frame.savedPreset[i]){
+            if(first<0)first=i;
+            last=i;visible++;
+        }
+        if(visible<4||first>1||last<4)return;
+        double pitch=(frame.presetX[last]-frame.presetX[first])/(double)(last-first);
+        if(pitch<config.width()*.07 || pitch>config.width()*.14)return;
+        int x=(int)Math.round(frame.presetX[first]+pitch*(index-first)),y=frame.presetY[last];
+        for(int i=first;i<=last;i++)if(frame.savedPreset[i]
+                && (Math.abs(frame.presetX[i]-x+(index-i)*pitch)>.12*pitch
+                || Math.abs(frame.presetY[i]-y)>.12*pitch))return;
+        // Compare just the upper white symbols from the same screenshot. The
+        // lower part of the tile contains user-defined text and can differ.
+        int half=(int)Math.round(.23*pitch*scale),up=(int)Math.round(.21*pitch*scale);
+        int down=(int)Math.round(.06*pitch*scale),margin=(int)Math.ceil(.12*pitch*scale);
+        int cx=(int)Math.round(x*scale),cy=(int)Math.round(y*scale);
+        if(cx+half+margin>=gray.cols() || cy-up-margin<0 || cy+down+margin>=gray.rows())return;
+        org.opencv.core.Rect area=new org.opencv.core.Rect(cx-half-margin,cy-up-margin,
+                2*(half+margin),up+down+2*margin);
+        int matches=0;
+        for(int i=last;i>=first;i--)if(frame.savedPreset[i]){
+            int px=(int)Math.round(frame.presetX[i]*scale),py=(int)Math.round(frame.presetY[i]*scale);
+            if(px<half||px+half>gray.cols()||py<up||py+down>gray.rows())continue;
+            Mat symbol=gray.submat(py-up,py+down,px-half,px+half);
+            try{
+                List<VisualLocator.Match> hits=VisualLocator.find(gray,symbol,area,.88,1,false);
+                if(hits.isEmpty()||++matches<2)continue;
+                VisualLocator.Match flag=hits.get(0);
+                frame.savedPreset[index]=true;
+                frame.presetX[index]=(int)Math.round(flag.x/scale);
+                frame.presetY[index]=(int)Math.round((flag.y+(up-down)/2.)/scale);
+                return;
+            }finally{symbol.release();}
+        }
     }
     private Hit presetNear(int i,Hit formation){
         int x=config.p.getInt("presetX"+i,0),y=config.p.getInt("presetY"+i,0);

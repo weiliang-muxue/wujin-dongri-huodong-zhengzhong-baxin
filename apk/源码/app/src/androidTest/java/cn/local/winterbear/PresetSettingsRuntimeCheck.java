@@ -37,7 +37,17 @@ public final class PresetSettingsRuntimeCheck {
             }
             config.setPresetSelection(0);
             require(config.presetSelection()==0,"Empty edit silently selected a preset");
-            System.out.println("ANDROID PRESET SETTINGS PASS: 68 cases; legacy switches, all selections, first map import and resize");
+            config.setPresetSelection(63);
+            preferences.edit().putBoolean("activeRally",true).putBoolean("rallyParallel",true)
+                    .putInt("rallyTeam",1).putInt("rallyTargetX",582).putInt("rallyTargetY",704).apply();
+            config.migrateTeamDefaults();
+            require(config.presetSelection()==127 && preferences.getInt("nextPreset",-1)==1,"Old 1+5 default not upgraded");
+            config.markMapVerified("test.client",1152,2376,6);
+            require(config.automaticError()==null,"1+6 requires manual sampling: "+config.automaticError());
+            config.saveTeams(63,1,true,582,704);
+            config.migrateTeamDefaults();
+            require(config.presetSelection()==63,"Manual deselection overwritten");
+            System.out.println("ANDROID PRESET SETTINGS PASS: 71 cases; legacy switches, selection, map import, resize and 1+6 without manual samples");
         }catch(Throwable error){error.printStackTrace(System.out);System.exit(1);}
     }
 }

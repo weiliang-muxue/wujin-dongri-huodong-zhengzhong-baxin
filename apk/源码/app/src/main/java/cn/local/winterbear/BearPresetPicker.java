@@ -3,27 +3,20 @@ package cn.local.winterbear;
 import android.content.Context;
 import android.widget.EditText;
 import android.widget.LinearLayout;
-import java.util.function.Consumer;
 
 /** Create the coordinate editors only when a leader is actually in use. */
 final class BearPresetPicker extends LinearLayout {
     private final Config config;
     private final boolean saveImmediately;
     private final BearTeamPicker teams;
-    private final Consumer<String> calibrate;
     private LinearLayout details;
     private EditText x, y;
 
     BearPresetPicker(Context context, Config config, boolean saveImmediately) {
-        this(context,config,saveImmediately,null);
-    }
-
-    BearPresetPicker(Context context, Config config, boolean saveImmediately, Consumer<String> calibrate) {
         super(context);
         this.config = config;
         this.saveImmediately = saveImmediately;
         setOrientation(VERTICAL);
-        this.calibrate = calibrate;
         teams = new BearTeamPicker(context, config, saveImmediately, this::showTarget);
         addView(teams);
         showTarget();
@@ -38,24 +31,26 @@ final class BearPresetPicker extends LinearLayout {
         Context context = getContext();
         details = Ui.column(context);
         addView(details);
-        x = TaskChooser.number(context, details, "目标 X 坐标", config.rallyTargetX());
-        y = TaskChooser.number(context, details, "目标 Y 坐标", config.rallyTargetY());
-        if (!config.activeRallyReady()) {
-            if (calibrate == null || !config.mapVerified()) {
-                details.addView(Ui.text(context, "首次使用请在助手里连接野外地图，再到「打熊 → 主动发起」补录目标和按钮。", 13, Ui.MUTED));
-            } else {
-                details.addView(Ui.text(context, "首次使用只需补录下方缺少的项目。回到游戏打开对应画面，再点悬浮窗取样。", 13, Ui.MUTED));
-                if (!config.rallyIdentityReady()) Ui.button(context,details,"录入目标坐标区域",false,()->calibrate.accept("rally_coord"));
-                if (!config.has("rally_target_button")) Ui.button(context,details,"录入目标卡片的「集结」",false,()->calibrate.accept("rally_target_button"));
-                if (!config.has("rally_start")) Ui.button(context,details,"录入「发起集结」按钮",false,()->calibrate.accept("rally_start"));
-            }
-        }
+        details.addView(Ui.text(context, "填入狩猎陷阱的地图坐标，回野外地图点开始。", 14, Ui.MUTED));
+        LinearLayout row = new LinearLayout(context);
+        row.setOrientation(HORIZONTAL);
+        details.addView(row);
+        x = coordinate(context, row, "地图 X", config.rallyTargetX());
+        y = coordinate(context, row, "地图 Y", config.rallyTargetY());
+    }
+
+    private EditText coordinate(Context context, LinearLayout row, String label, int value) {
+        LinearLayout column = Ui.column(context);
+        row.addView(column, new LayoutParams(0, -2, 1));
+        EditText field=TaskChooser.number(context, column, label, value);
+        if(value<0)field.setText("");
+        return field;
     }
 
     void saveCoordinates() {
         if (!saveImmediately || teams.leader() == 0) return;
         Integer tx = TaskChooser.valueInRange(x, 0, 9999), ty = TaskChooser.valueInRange(y, 0, 9999);
-        if (tx != null && ty != null) config.saveTeams(teams.allTeams(), teams.leader(), teams.parallel(), tx, ty);
+        config.saveTeams(teams.allTeams(), teams.leader(), teams.parallel(), tx==null?-1:tx, ty==null?-1:ty);
     }
 
     boolean validateForStart() {

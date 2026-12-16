@@ -4,6 +4,17 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class PresetOrderTest {
+    @Test public void sixFollowersAlwaysSkipLeaderAndCustomChoicesArePreserved() {
+        for (int old=0; old<=12; old++) for(int next=0; next<=12; next++) {
+            int mask=PresetOrder.changeLeader(PresetOrder.firstSixFollowers(old), old, next);
+            assertEquals(6,Integer.bitCount(mask));
+            assertFalse(PresetOrder.containsTeam(mask,next));
+            assertEquals(next>0&&next<=6 ? 127 ^ (1<<(next-1)) : 63, mask);
+        }
+        assertEquals(126,PresetOrder.changeLeader(63,0,1));
+        assertEquals(0,PresetOrder.changeLeader(0,1,2));
+        assertEquals(16,PresetOrder.changeLeader(18,0,2));
+    }
     @Test public void everyLeaderIsExcludedFromEveryFollowCombination() {
         for (int chosen = 0; chosen <= PresetOrder.ALL; chosen++) {
             assertEquals(chosen, PresetOrder.followers(chosen, 0));
