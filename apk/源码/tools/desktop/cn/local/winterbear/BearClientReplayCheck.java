@@ -42,6 +42,8 @@ public final class BearClientReplayCheck {
                     BearFlow.Frame page = matcher.observe(MarchFlow.Phase.MAP, null, -1, scan);
                     require(page.map && !page.marchHidden && page.marchUsed == used && page.marchCapacity == 6, tag + " " + scan);
                     if (scan != Matcher.Scan.FULL) require(page.shortcutX <= 0 && page.allianceX <= 0, tag);
+                    else if(second==58||second==82) require(page.shortcutX>0,tag+" visible shortcut");
+                    else if(second==56) require(page.shortcutX<=0,tag+" toast covers shortcut");
                 }
             } else if (second == 30) {
                 require(!matcher.checkMap().map, tag + " loading screen");
@@ -63,6 +65,10 @@ public final class BearClientReplayCheck {
                             tag+" must not extrapolate a covered seventh flag");
                 }
             } else {
+                matcher.frame(frame);
+                BearFlow.Frame confirmed=matcher.observe(MarchFlow.Phase.RALLY_VERIFY,null);
+                require(confirmed.header && confirmed.rows.isEmpty(),tag+" verify must not select a row");
+                matcher.frame(frame);
                 BearFlow.Frame page = matcher.observe(MarchFlow.Phase.ENTER_LIST, null);
                 require(page.header && page.rallyList, tag);
                 if (second == 78) {

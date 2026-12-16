@@ -18,6 +18,9 @@ public final class VisualLocator {
         Match(double x,double y,double confidence,int width,int height){this.x=x;this.y=y;this.confidence=confidence;this.width=width;this.height=height;}
     }
     public static List<Match> find(Mat image,Mat template,Rect area,double threshold,int limit,boolean soften){
+        return find(image,template,area,threshold,limit,soften,null);
+    }
+    private static List<Match> find(Mat image,Mat template,Rect area,double threshold,int limit,boolean soften,double[] rawPeak){
         RecognitionWorker.checkCancelled();
         List<Match> found=new ArrayList<>();
         int l=Math.max(0,area.x),t=Math.max(0,area.y),r=Math.min(image.cols(),area.x+area.width),b=Math.min(image.rows(),area.y+area.height);
@@ -29,19 +32,22 @@ public final class VisualLocator {
         Mat roi=image.submat(t,b,l,r),scores=new Mat();
         try{
             Imgproc.matchTemplate(roi,template,scores,Imgproc.TM_CCOEFF_NORMED);
-            Core.MinMaxLocResult first=Core.minMaxLoc(scores);
-            if(soften&&Double.isFinite(first.maxVal)&&first.maxVal>=.78&&first.maxVal<threshold){
+            Core.MinMaxLocResult m=Core.minMaxLoc(scores);
+            if(rawPeak!=null && Double.isFinite(m.maxVal) && m.maxVal>=0)rawPeak[0]=m.maxVal;
+            if(soften&&Double.isFinite(m.maxVal)&&m.maxVal>=.78&&m.maxVal<threshold){
                 Mat a=new Mat(),c=new Mat();
                 try{Imgproc.GaussianBlur(roi,a,new Size(3,3),1);Imgproc.GaussianBlur(template,c,new Size(3,3),1);Imgproc.matchTemplate(a,c,scores,Imgproc.TM_CCOEFF_NORMED);threshold=Math.max(.91,threshold);}
                 finally{a.release();c.release();}
+                m=Core.minMaxLoc(scores);
             }
             for(int n=0;n<limit;n++){
-                Core.MinMaxLocResult m=Core.minMaxLoc(scores);
                 if(!Double.isFinite(m.maxVal)||m.maxVal<threshold)break;
                 int x=(int)m.maxLoc.x,y=(int)m.maxLoc.y;
                 found.add(new Match(l+x+template.cols()/2.,t+y+template.rows()/2.,m.maxVal,template.cols(),template.rows()));
+                if(n+1==limit)break;
                 Mat peak=scores.submat(Math.max(0,y-template.rows()/2),Math.min(scores.rows(),y+template.rows()/2+1),Math.max(0,x-template.cols()/2),Math.min(scores.cols(),x+template.cols()/2+1));
                 try{peak.setTo(new Scalar(-1));}finally{peak.release();}
+                m=Core.minMaxLoc(scores);
             }
         }finally{roi.release();scores.release();}
         return found;
@@ -59,6 +65,14 @@ public final class VisualLocator {
      *  An initialMatches list may supply the already-computed first pass, so a
      *  caller that ran the same find() immediately before can skip that scan. */
     public static List<Match> findAdaptive(Mat image,Mat template,Rect area,double threshold,int limit,boolean soften,Predicate<Match> accepted,List<Match> initialMatches){
+        return search(image,template,area,threshold,limit,soften,accepted,initialMatches,16,.5);
+    }
+    /** Large, high-contrast game controls. Reduce only the proposal image.
+     * All locations and scales still need full-sized matching before use. */
+    public static List<Match> findCompact(Mat image,Mat template,Rect area,double threshold,int limit,boolean soften,Predicate<Match> accepted,List<Match> initialMatches){
+        return search(image,template,area,threshold,limit,soften,accepted,initialMatches,10,.25);
+    }
+    private static List<Match> search(Mat image,Mat template,Rect area,double threshold,int limit,boolean soften,Predicate<Match> accepted,List<Match> initialMatches,double seedEdge,double minReduction){
         List<Match> result=new ArrayList<>();
         if(image.empty()||template.empty()||limit<1)return result;
         int candidates=accepted==null?limit:Math.max(8,limit*4);
@@ -100,7 +114,7 @@ public final class VisualLocator {
         double ratio=Math.pow(maximum/minimum,1.0/levels);
         int seedLimit=Math.max(3,Math.min(10,limit+1));
         List<Match> seeds=new ArrayList<>();
-        double reduction=Math.max(.5,Math.min(1,16.0/Math.min(template.cols(),template.rows())));
+        double reduction=Math.max(minReduction,Math.min(1,seedEdge/Math.min(template.cols(),template.rows())));
         Mat roi=image.submat(region),coarse=new Mat();
         try{
             Imgproc.resize(roi,coarse,new Size(),reduction,reduction,Imgproc.INTER_AREA);
@@ -165,30 +179,12 @@ public final class VisualLocator {
         Mat adjusted=new Mat();
         try{
             Imgproc.resize(template,adjusted,new Size(width,height),0,0,width<template.cols()?Imgproc.INTER_AREA:Imgproc.INTER_CUBIC);
-            if(!soften){
-                // The score probe and the collection pass used to run two identical
-                // matchTemplate calls over the same ROI. find() returns matches in
-                // descending score order, so a single low-threshold call supplies
-                // both the probe score and every above-threshold match. Bear-hunt
-                // scans refine dozens of scales per frame; halving these calls is
-                // the single largest image-side saving on that path.
-                List<Match> matches=find(image,adjusted,area,0,candidates,false);
-                if(matches.isEmpty())return -1;
-                double score=matches.get(0).confidence;
-                if(score>=threshold)for(Match match:matches){
-                    if(match.confidence<threshold)break;
-                    if(accepted==null||accepted.test(match))merge(result,match,false);
-                }
-                return score;
-            }
-            List<Match> peak=find(image,adjusted,area,0,1,false);
-            if(peak.isEmpty())return -1;
-            double score=peak.get(0).confidence;
-            if(score>=threshold||score>=.78){
-                for(Match match:find(image,adjusted,area,threshold,candidates,true))
-                    if(accepted==null||accepted.test(match))merge(result,match,false);
-            }
-            return score;
+            // Scale refinement ranks by the unblurred peak. Collect the verified
+            // matches in the same pass, even when a soft retry is necessary.
+            double[] rawPeak={-1};
+            for(Match match:find(image,adjusted,area,threshold,candidates,soften,rawPeak))
+                if(accepted==null||accepted.test(match))merge(result,match,false);
+            return rawPeak[0];
         }finally{adjusted.release();}
     }
     private static void merge(List<Match> matches,Match candidate,boolean coarse){
@@ -221,19 +217,33 @@ public final class VisualLocator {
      * Discover it adaptively, then collect rows at that scale instead of trying
      * every possible phone scale again after every already-confirmed row. */
     public static List<Match> findRepeated(Mat image,Mat template,Rect area,double threshold,int limit,boolean soften,Predicate<Match> accepted){
-        List<Match> seed=findAdaptive(image,template,area,threshold,1,soften,accepted);
+        int proposalLimit=Math.max(24,limit*4);
+        double proposalThreshold=Math.min(.55,threshold-.20);
+        List<Match> proposals=null,initial=null;
+        if(!soften&&accepted!=null){
+            // A green join button often matches at native size. Reuse this
+            // frame's peaks for both scale discovery and row collection.
+            proposals=find(image,template,area,proposalThreshold,proposalLimit,false);
+            initial=new ArrayList<>();
+            for(Match peak:proposals){
+                if(peak.confidence<threshold||initial.size()==8)break;
+                initial.add(peak);
+            }
+        }
+        List<Match> seed=findAdaptive(image,template,area,threshold,1,soften,accepted,initial);
         if(seed.isEmpty())return seed;
         Match first=seed.get(0);List<Match> result=new ArrayList<>();
         // Locate rows once at the observed scale. The permissive pass only
         // proposes locations; each one still needs full confidence and colour.
         // Running all nine raster neighbours over the entire column repeated
         // almost the same expensive scan for every frame of the bear list.
-        List<Match> proposals;
-        Mat reference=new Mat();
-        try{
-            Imgproc.resize(template,reference,new Size(first.width,first.height),0,0,first.width<template.cols()?Imgproc.INTER_AREA:Imgproc.INTER_CUBIC);
-            proposals=find(image,reference,area,Math.min(.55,threshold-.20),Math.max(24,limit*4),false);
-        }finally{reference.release();}
+        if(proposals==null||template.cols()!=first.width||template.rows()!=first.height){
+            Mat reference=new Mat();
+            try{
+                Imgproc.resize(template,reference,new Size(first.width,first.height),0,0,first.width<template.cols()?Imgproc.INTER_AREA:Imgproc.INTER_CUBIC);
+                proposals=find(image,reference,area,proposalThreshold,proposalLimit,false);
+            }finally{reference.release();}
+        }
         if(proposals.isEmpty())proposals=seed;
         // A full-confidence, colour-verified button already meets the same
         // contract at the observed size. Only ambiguous proposals need the

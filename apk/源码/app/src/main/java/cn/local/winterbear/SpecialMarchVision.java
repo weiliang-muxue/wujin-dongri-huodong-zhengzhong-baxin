@@ -30,6 +30,8 @@ final class SpecialMarchVision implements AutoCloseable {
         List<VisualLocator.Match> first=VisualLocator.find(normalizedGray,heading,area,.72,2,false);
         java.util.ArrayList<VisualLocator.Match> strong=new java.util.ArrayList<>();
         for(VisualLocator.Match m:first)if(m.confidence>=.86)strong.add(m);
+        // Keep fine proposals for small glyphs. A compact scan can turn a
+        // 110% special heading into a false vacancy and trigger another rally.
         List<VisualLocator.Match> found=VisualLocator.findAdaptive(normalizedGray,heading,area,.86,2,true,null,strong);
         if(found.size()==1)return SpecialMarchState.Visibility.PRESENT;
         return found.isEmpty()&&first.isEmpty()?SpecialMarchState.Visibility.ABSENT:SpecialMarchState.Visibility.UNKNOWN;

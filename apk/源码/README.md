@@ -4,9 +4,17 @@ JDK 17、Gradle 8.9、Android SDK 35 extension 15、Build Tools 35.0.0。设置 
 
 构建：`gradlew.bat :app:testEngine :app:assembleRelease :app:lintRelease`。
 
-全部验证通过后，将 app/build/outputs/apk/release/app-release.apk 复制到上一级，命名为 无尽冬日助手-2.1.27.apk。
+全部验证通过后，将 app/build/outputs/apk/release/app-release.apk 复制到上一级，命名为 无尽冬日助手-2.1.28.apk。
 
-检查成品使用 `python tools/verify_android_package.py ../无尽冬日助手-2.1.27.apk --version 2.1.27`。另用 Android Build Tools 的 `apksigner verify --print-certs` 与 `zipalign -c -P 16 -v 4` 校验签名及对齐。任何回归或成品校验失败均应停止交付。此脚本的素材和文案检查不能替代流程回归或手机实测。
+检查成品使用 `python tools/verify_android_package.py ../无尽冬日助手-2.1.28.apk --version 2.1.28`。另用 Android Build Tools 的 `apksigner verify --print-certs` 与 `zipalign -c -P 16 -v 4` 校验签名及对齐。任何回归或成品校验失败均应停止交付。此脚本的素材和文案检查不能替代流程回归或手机实测。
+
+### 2.1.28 打熊识别与队列调度
+
+普通队和主动队分别确认空位。主动队看「特殊」栏，跟车在两张不同时间的截图上核对普通行军数。并行时，若最近一次普通空位确认已过去 20 秒，当前列表也没有可跟的车，助手会用本帧的返回按钮回图复查。只跟车时继续按原有规则向下查找。
+
+桌面回放的 `BearRecognitionBench` 与 `BearClientReplayCheck` 参数相同，依次传入 OpenCV 动态库、assets 目录、layout.properties 和录屏抽帧目录。前者对每个画面先预热 2 次，再计时 9 次，逐次检查队列、按钮或倒计时等关键结果。它只测桌面识别耗时。后者另测遮挡、不同分辨率和验证出征时不选下一车。测试不上传私人录屏和截图。
+
+白熊按整个可见宽度查找。缩小的画面只用来筛选围栏位置，最终仍须验证原尺寸围栏、熊身和连续两帧的稳定性。保留「特殊」小字的精细多尺度搜索，避免放大画面误报空闲。
 
 ### 2.1.27 在可见地图查找白熊
 

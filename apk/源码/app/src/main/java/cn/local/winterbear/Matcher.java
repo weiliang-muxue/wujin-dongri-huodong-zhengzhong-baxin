@@ -51,6 +51,7 @@ final class Matcher implements AutoCloseable {
         this.config=config;
         this.counter=counter;
         if(!OpenCVLoader.initLocal()) throw new IllegalStateException("图像识别组件初始化失败");
+        rgba=new Mat();
     }
     // Map-only checks need no list, alert or clock assets.
     private FeedbackVision feedback(){
@@ -60,7 +61,8 @@ final class Matcher implements AutoCloseable {
     private boolean manualMarch(){
         return config.p.getBoolean("manualMarch",config.p.getBoolean("manualCalibration",false));
     }
-    private boolean pixelsReady;
+    private boolean pixelsReady,rgbaReady;
+    private final Mat rgba;
     // Normalized 540-wide maps shared by the map-panel detector and the march-timer
     // reader. Both previously decoded the same bitmap from scratch on a clock frame.
     private Mat mapSmall,mapGray;
@@ -72,35 +74,37 @@ final class Matcher implements AutoCloseable {
         scale=Math.min(1.0,1080.0/bitmap.getWidth());
         pixelsReady=false;
         mapReady=false;
+        rgbaReady=false;
+    }
+    private void prepareRgba(){
+        // Android may reuse a Bitmap object. Never carry its old contents into a new frame.
+        if(!rgbaReady){
+            Utils.bitmapToMat(currentBitmap,rgba);
+            rgbaReady=true;
+        }
     }
     private void preparePixels(){
         if(pixelsReady || currentBitmap==null)return;
-        Mat rgba=new Mat();
+        prepareRgba();
         if(gray==null)gray=new Mat();
         if(color==null)color=new Mat();
-        try{
-            Utils.bitmapToMat(currentBitmap,rgba);
-            Imgproc.cvtColor(rgba,gray,Imgproc.COLOR_RGBA2GRAY);
-            Imgproc.cvtColor(rgba,color,Imgproc.COLOR_RGBA2RGB);
-            if(scale!=1.0){
-                Imgproc.resize(gray,gray,new Size(),scale,scale,Imgproc.INTER_AREA);
-                Imgproc.resize(color,color,new Size(),scale,scale,Imgproc.INTER_AREA);
-            }
-            pixelsReady=true;
-        }finally{rgba.release();}
+        Imgproc.cvtColor(rgba,gray,Imgproc.COLOR_RGBA2GRAY);
+        Imgproc.cvtColor(rgba,color,Imgproc.COLOR_RGBA2RGB);
+        if(scale!=1.0){
+            Imgproc.resize(gray,gray,new Size(),scale,scale,Imgproc.INTER_AREA);
+            Imgproc.resize(color,color,new Size(),scale,scale,Imgproc.INTER_AREA);
+        }
+        pixelsReady=true;
     }
     private void prepareMap(){
         if(mapReady || currentBitmap==null)return;
         mapRows=(int)Math.round(currentBitmap.getHeight()*540.0/currentBitmap.getWidth());
-        Mat rgba=new Mat();
+        prepareRgba();
         if(mapSmall==null)mapSmall=new Mat();
         if(mapGray==null)mapGray=new Mat();
-        try{
-            Utils.bitmapToMat(currentBitmap,rgba);
-            Imgproc.resize(rgba,mapSmall,new Size(540,mapRows),0,0,Imgproc.INTER_AREA);
-            Imgproc.cvtColor(mapSmall,mapGray,Imgproc.COLOR_RGBA2GRAY);
-            mapReady=true;
-        }finally{rgba.release();}
+        Imgproc.resize(rgba,mapSmall,new Size(540,mapRows),0,0,Imgproc.INTER_AREA);
+        Imgproc.cvtColor(mapSmall,mapGray,Imgproc.COLOR_RGBA2GRAY);
+        mapReady=true;
     }
     private Mat template(String key) {
         if(templates.containsKey(key)) return templates.get(key);
@@ -152,7 +156,9 @@ final class Matcher implements AutoCloseable {
             // one scale, same threshold and colour check). Anything less falls
             // back to the full multi-scale search, so recognition never narrows.
             matches=lockedFind(key,tpl,area,limit,accepted);
-            if(matches==null)matches=VisualLocator.findAdaptive(gray,tpl,area,config.threshold(),limit,false,accepted);
+            if(matches==null)matches=key.equals("shortcut")&&area.height>tpl.rows()*3
+                    ?VisualLocator.findCompact(gray,tpl,area,config.threshold(),limit,false,accepted,null)
+                    :VisualLocator.findAdaptive(gray,tpl,area,config.threshold(),limit,false,accepted);
             if(!matches.isEmpty()){VisualLocator.Match best=matches.get(0);lockedSize.put(key,new int[]{best.width,best.height});}
         }
         for(VisualLocator.Match m:matches)
@@ -229,7 +235,9 @@ final class Matcher implements AutoCloseable {
         boolean expectFormation=phase==MarchFlow.Phase.FORMATION||phase==MarchFlow.Phase.SEND
                 ||phase==MarchFlow.Phase.RALLY_FORMATION||phase==MarchFlow.Phase.RALLY_VERIFY
                 ||phase==MarchFlow.Phase.VERIFY;
-        MarchPanel panel=expectMap?mapPanel():null;
+        boolean targetOnly=!mapOnly&&config.activeRally()&&(phase==MarchFlow.Phase.RALLY_TARGET
+                ||(config.dry()&&phase==MarchFlow.Phase.MAP));
+        MarchPanel panel=expectMap?mapPanel(targetOnly):null;
         if(mapOnly&&panel==null)return f;
         if(panel==null){
             header=nearConfigured("header");
@@ -249,8 +257,8 @@ final class Matcher implements AutoCloseable {
             if(specialVision==null)specialVision=new SpecialMarchVision(config::openAsset);
             f.specialMarch=specialVision.read(mapGray,!panel.drawer);
         }
-        boolean preview=config.activeRally()&&config.dry()&&phase==MarchFlow.Phase.MAP;
-        if(!mapOnly&&f.map&&(phase==MarchFlow.Phase.RALLY_TARGET||preview)){
+        if(!mapOnly&&phase==MarchFlow.Phase.RALLY_VERIFY&&f.map)return f;
+        if(targetOnly&&f.map){
             if(!panel.drawer&&(config.dry()||f.specialMarch==SpecialMarchState.Visibility.ABSENT)){
                 stage="在地图中寻找白熊";
                 if(trapVision==null)trapVision=new TrapBearVision(config::openAsset);
@@ -339,7 +347,10 @@ final class Matcher implements AutoCloseable {
                 List<Hit> hits=find("shortcut",new Rect((int)(w*.8),(int)(height*.15),w,(int)(height*.8)),1);
                 if(!hits.isEmpty())shortcut=hits.get(0);
             }
-            if(shortcut!=null){f.shortcutX=shortcut.x;f.shortcutY=shortcut.y;}
+            if(shortcut!=null){
+                f.shortcutX=shortcut.x;f.shortcutY=shortcut.y;
+                if(phase!=null)return f;
+            }
             Hit alliance=nearConfigured("alliance");if(alliance!=null&&config.has("war")&&config.has("rally_tab")){f.allianceX=alliance.x;f.allianceY=alliance.y;}
             return f;
         }
@@ -347,7 +358,8 @@ final class Matcher implements AutoCloseable {
         // reading their clocks here can make the map-return confirmation itself stale.
         if(f.rallyList && (phase==MarchFlow.Phase.MAP || phase==MarchFlow.Phase.RETURN_MAP
                 || phase==MarchFlow.Phase.VERIFY || phase==MarchFlow.Phase.FORMATION || phase==MarchFlow.Phase.SEND))return f;
-        if(phase==MarchFlow.Phase.VERIFY && (f.formation||f.deploy))return f;
+        if(phase==MarchFlow.Phase.RALLY_VERIFY
+                ||(phase==MarchFlow.Phase.VERIFY && (f.formation||f.deploy)))return f;
         if(f.formation||f.deploy){
             stage="识别预设编队";
             for(int i=0;i<f.savedPreset.length;i++){
@@ -411,8 +423,39 @@ final class Matcher implements AutoCloseable {
         return f;
     }
     private int rowDistance(){return Math.max(24,config.height()/12);}
+    // A disabled grey plus has the same shape as an enabled one. Only reject
+    // a standard list if even a tiny patch of green is missing in the button
+    // column. Any possible colour still needs the normal shape, bear and timer.
+    private boolean possibleGreenButton(){
+        int top=gray.rows()/6;
+        Mat strip=color.submat(top,gray.rows()*96/100,color.cols()*69/100,color.cols());
+        Mat small=new Mat();
+        try{
+            final int width=100, bandBytes=width*3*10;
+            int rows=Math.max(1,(int)Math.round(strip.rows()*(double)width/strip.cols()));
+            Imgproc.resize(strip,small,new Size(width,rows),0,0,Imgproc.INTER_AREA);
+            byte[] rgb=new byte[rows*width*3];
+            small.get(0,0,rgb);
+            // Sparse avatar colours far apart do not form a button. Count in
+            // overlapping bands so a small button crossing a band edge survives.
+            int previous=0;
+            for(int at=0;at<rgb.length;at+=bandBytes){
+                int count=0;
+                for(int i=at;i<Math.min(rgb.length,at+bandBytes);i+=3){
+                    int green=rgb[i+1]&255;
+                    if(green>=100 && green-(rgb[i]&255)>=45 && green-(rgb[i+2]&255)>=35){
+                        if(++count+previous>=10)return true;
+                    }
+                }
+                previous=count;
+            }
+            return false;
+        }finally{strip.release();small.release();}
+    }
     private List<RallyOrder.Detection> standardRallies(int w,int height){
         List<RallyOrder.Detection> detections=new ArrayList<>();
+        if(config.p.getBoolean("referenceLayout",false)&&!config.p.getBoolean("manualCalibration",false)
+                && !possibleGreenButton())return detections;
         // Start from available green buttons, then verify the bear beside
         // each one. Do not run two full-column bear pyramids plus another
         // duplicate scan for every frame of the same list.
@@ -441,10 +484,12 @@ final class Matcher implements AutoCloseable {
         detections.addAll(recorded);
         return detections;
     }
-    private MarchPanel mapPanel(){
+    private MarchPanel mapPanel(){return mapPanel(false);}
+    private MarchPanel mapPanel(boolean targetOnly){
         if(navigation==null)navigation=new HuntVision(config::openAsset,(b,r)->"");
         prepareMap();
-        return navigation.mapPanel(currentBitmap,mapSmall,mapGray,mapRows);
+        return targetOnly?navigation.trapMap(currentBitmap,mapSmall,mapGray,mapRows)
+                :navigation.mapPanel(currentBitmap,mapSmall,mapGray,mapRows);
     }
     private Hit nearConfigured(String key){return near(key,config.p.getInt(key+"X",0),config.p.getInt(key+"Y",0));}
     private Hit customJoin(Hit bear){
@@ -578,7 +623,7 @@ final class Matcher implements AutoCloseable {
         if(trapVision!=null)trapVision.close();
         if(specialVision!=null)specialVision.close();
         if(navigation!=null)navigation.close();
-        counter.close();currentBitmap=null;
+        counter.close();currentBitmap=null;rgba.release();rgbaReady=false;
         if(feedback!=null)feedback.close();
         if(gray!=null) { gray.release();gray=null; }
         if(color!=null){color.release();color=null;}

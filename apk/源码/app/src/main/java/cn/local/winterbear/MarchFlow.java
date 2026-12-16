@@ -8,6 +8,7 @@ final class MarchFlow {
     enum Phase { MAP, ENTER_LIST, FIND, FORMATION, SEND, VERIFY, DISMISS_OVERFLOW, DISMISS_LATE, RETURN_LIST, RETURN_MAP,
         RALLY_TARGET, RALLY_CARD, RALLY_DIALOG, RALLY_FORMATION, RALLY_VERIFY }
     static final long CAPACITY_MAX_AGE=90_000;
+    private static final long SPECIAL_RECHECK_MS=20_000;
     final int[] presetX=new int[PresetOrder.COUNT],presetY=new int[PresetOrder.COUNT];
     final boolean[] enabled=new boolean[PresetOrder.COUNT];
     boolean dry=true,running;
@@ -18,7 +19,7 @@ final class MarchFlow {
     int rallyTeam=1;
     private boolean rallyPresetChosen;
     private final SpecialMarchState specialMarch=new SpecialMarchState();
-    private long nextSearchAt,bearAt=-1,openedAt=-1;
+    private long nextSearchAt,bearAt=-1,openedAt=-1,clearMapAt=-1;
     private int bearX,bearY,bearSize;
     Phase phase=Phase.MAP;
     private Phase afterAction;
@@ -33,6 +34,7 @@ final class MarchFlow {
     private boolean singleDispatched,singleObserved;
     private HuntMarches bearMarch;
     private int baselineUsed,clockCount=-1,forecastCount=-1;
+    private int rateLimitRetries;
     /** Last confirmed ordinary capacity (x/N). Bounds a batch when the counter is hidden. */
     private int knownCapacity=MarchCount.DEFAULT_CAPACITY,forecastCapacity=MarchCount.DEFAULT_CAPACITY,stableCapacity=-1;
     private long stageEnd,reviewAt;
@@ -47,8 +49,9 @@ final class MarchFlow {
     int selectedPreset(){return selected;}
     private final PresetConfirmation confirmation=new PresetConfirmation();
     void start(long now){
+        rateLimitRetries=0;
         specialMarch.reset();
-        bearAt=openedAt=-1;nextSearchAt=0;
+        clearMapAt=bearAt=openedAt=-1;nextSearchAt=0;
         session=true;running=true;pending=null;phase=Phase.MAP;phaseSince=now;waitUntil=now;lastScroll=now;
         singleDispatched=singleObserved=false;bearMarch=null;baselineUsed=-1;clearClock();knownCapacity=MarchCount.DEFAULT_CAPACITY;
         deadline=now+Math.max(1,Math.min(30,maxMinutes))*60_000L;
@@ -116,7 +119,8 @@ final class MarchFlow {
     }
     void resume(long now){
         if(!canResume(now))return;
-        bearAt=openedAt=-1;
+        rateLimitRetries=0;
+        clearMapAt=bearAt=openedAt=-1;
         running=true;pending=null;waitUntil=now;phaseSince=now;lastNav=-1;
         // Paused time is not continuous evidence of absence or failed dispatch.
         specialMarch.uncertain();
@@ -208,7 +212,7 @@ final class MarchFlow {
     }
     Decision waitForFreshFrame(long now){
         specialMarch.uncertain();
-        bearAt=-1;
+        clearMapAt=bearAt=-1;
         // A slow capture supplies no evidence about navigation, missing markers or dialogs.
         // Keep actual event, rally and capacity deadlines and any submitted dispatch.
         phaseSince=returnSince=dialogSince=now;
@@ -224,6 +228,37 @@ final class MarchFlow {
         }
         phase=Phase.RALLY_TARGET;phaseSince=now;
         return new Decision(Kind.WAIT,0,0,reason+" · 请让白熊和围栏露出",1000);
+    }
+    /** The leader depends on the special bar alone. Never use this evidence for a follower. */
+    private Decision checkLeader(Frame f,long now){
+        // If the bar flickers, give the followers a turn instead of repeatedly
+        // interrupting their second reading with an inconclusive leader check.
+        if(clearMapAt>=0&&f.map&&f.specialMarch==SpecialMarchState.Visibility.UNKNOWN)
+            nextSearchAt=now+2000;
+        if(phase!=Phase.MAP||!f.map||f.troopOverflow||f.rallyTooLate
+                ||f.specialMarch!=SpecialMarchState.Visibility.ABSENT
+                ||rallyTeam<1||rallyTeam>PresetOrder.COUNT
+                ||now<nextSearchAt||remainingMillis(now)<12000){
+            clearMapAt=-1;
+            return null;
+        }
+        long capturedAt=now-f.ageMillis;
+        // The first absence after an observed special march also counts
+        // towards map confirmation. It cannot release the reservation alone.
+        if(!specialMarch.confirmingReturn()&&(!specialMarch.available()||!f.worldMapChrome)){
+            clearMapAt=-1;
+            return null;
+        }
+        resetEvidence();clearClock();unknownSince=-1;
+        if(clearMapAt<0||capturedAt<clearMapAt||capturedAt-clearMapAt>6000)clearMapAt=capturedAt;
+        if(specialMarch.confirmingReturn())
+            return new Decision(Kind.WAIT,0,0,"正在确认特殊队列回城",750);
+        if(capturedAt-clearMapAt<200)
+            return new Decision(Kind.WAIT,0,0,"正在确认特殊队列空闲",250);
+        clearMapAt=bearAt=openedAt=markerMissingSince=-1;
+        rallyPresetChosen=false;confirmation.reset();
+        phase=Phase.RALLY_TARGET;phaseSince=now;waitUntil=now;
+        return new Decision(Kind.WAIT,0,0,"第 "+rallyTeam+" 队主动发起 · 寻找白熊",200);
     }
     private Decision locateTrap(Frame f,long now){
         long capture=now-f.ageMillis;
@@ -304,18 +339,25 @@ final class MarchFlow {
                     // back to the normal join loop instead of rallying again.
                     int slot=rallyTeam-1;
                     if(slot>=0&&slot<enabled.length)attemptedMask|=1<<slot;
-                    phase=Phase.MAP;phaseSince=now;waitUntil=now+3000;unknownSince=-1;checkedAt=-1;
-                    stableUsed=-9;stableReads=0;clearClock();
-                    return waitFor("第 "+(slot+1)+" 队已提交 · 独立确认特殊队列，继续跟车");
+                    // The deploy gesture has already settled. Start a fresh pair
+                    // of ordinary readings while the special team stays reserved.
+                    phase=Phase.MAP;phaseSince=now;waitUntil=now+500;unknownSince=-1;checkedAt=-1;
+                    resetEvidence();clearClock();
+                    return new Decision(Kind.WAIT,0,0,"第 "+(slot+1)+" 队已提交 · 独立确认特殊队列，继续跟车",550);
                 }
                 phase=Phase.RALLY_TARGET;phaseSince=now;waitUntil=now+3000;unknownSince=-1;checkedAt=-1;
-                return waitFor("已提交第 "+submitted+" 次主动集结 · 等待特殊队列确认回城");
+                return new Decision(Kind.WAIT,0,0,"已提交第 "+submitted+" 次主动集结 · 等待特殊队列确认回城",3000);
             }
             return unrecognized(now,"等待出征结果");
         }
         return waitFor("等待画面");
     }
+    long captureBackoff(){
+        if(!running||pending!=null||rateLimitRetries>=2)return 0;
+        return ++rateLimitRetries*500L;
+    }
     Decision next(Frame f,long now){
+        rateLimitRetries=0;
         if(!running)return waitFor("已暂停");
         if(expired(now))return pause("已达到本次运行时长");
         if(pending!=null)return waitFor("等待界面响应");
@@ -347,6 +389,10 @@ final class MarchFlow {
         // Both rally modes own their screen while inside the rally click chain.
         if(rallyPhase())return rallyStep(f,now);
         if(activeRally&&!parallel&&phase!=Phase.RETURN_MAP)return rallyStep(f,now);
+        if(!dry&&parallel){
+            Decision leader=checkLeader(f,now);
+            if(leader!=null)return leader;
+        }
         if(f.queueClockSample){
             if(phase==Phase.MAP && f.map && !f.header && !f.formation && clockCount>0 && f.marchUsed==clockCount)
                 return queueWait(f,now);
@@ -418,20 +464,6 @@ final class MarchFlow {
             if(!marchHidden)knownCapacity=capacity;
             if(forecastCount!=reading)clearClock();
             if(reading<=0 || (!singleObserved && reading<=baselineUsed)){singleDispatched=false;bearMarch=null;}
-            // In parallel mode the reserved team is launched from the map before
-            // entering the rally list. The active rally is separate from x/6:
-            // six occupied follow slots must not block the one active rally.
-            if(parallel&&!dry&&rallyTeam>=1&&rallyTeam<=PresetOrder.COUNT
-                    &&specialMarch.available()&&f.specialMarch==SpecialMarchState.Visibility.ABSENT
-                    &&now>=nextSearchAt
-                    &&remainingMillis(now)>=12000
-                    &&f.worldMapChrome){
-                markerMissingSince=-1;
-                bearAt=openedAt=-1;clearClock();
-                rallyPresetChosen=false;confirmation.reset();
-                phase=Phase.RALLY_TARGET;phaseSince=now;waitUntil=now;unknownSince=-1;
-                return waitFor("第 "+rallyTeam+" 队主动发起 · 寻找白熊");
-            }
             if((!marchHidden&&reading>=capacity) || (singleDispatched && reading>0)){
                 checkedAt=-1;
                 if(forecastCount==reading && forecastCapacity==capacity && now<reviewAt)return forecast(now);
@@ -493,6 +525,16 @@ final class MarchFlow {
                 lastJoinY=row.y;charged=false;markerMissingSince=-1;rallyDeadline=now+row.secondsLeft*1000L-f.ageMillis;
                 return act(Kind.JOIN,row.x,row.y,Phase.FORMATION,"点击绿色＋ · 预设 "+(selected+1)+" · 本批余 "+remaining+" 次");
             }
+            // A list of empty or expiring rallies can last the entire event.
+            // Only the map can tell whether the independent leader has returned.
+            if(parallel&&now-checkedAt>=SPECIAL_RECHECK_MS&&remainingMillis(now)>=12000){
+                returnToMap(now);
+                if(f.backX>0&&f.backY>0){
+                    backAttempts++;
+                    return act(Kind.BACK,f.backX,f.backY,Phase.RETURN_MAP,"暂无可跟车集结，回地图复查特殊队列");
+                }
+                return new Decision(Kind.WAIT,0,0,"回地图复查特殊队列",250);
+            }
             boolean shortRally=f.rows.stream().anyMatch(r->r.available&&r.secondsLeft>=0&&r.secondsLeft*1000L-f.ageMillis<10000);
             if(shortRally||now-lastScroll>=5000){
                 lastScroll=now;
@@ -537,7 +579,12 @@ final class MarchFlow {
                 submitted++;nextPreset=(selected+1)%PresetOrder.COUNT;attemptedMask|=1<<selected;charged=false;unknownSince=-1;
                 int presets=0;for(boolean active:enabled)if(active)presets++;
                 singleDispatched=presets==1;singleObserved=false;bearMarch=null;
-                if(f.header&&f.rallyList&&remaining>0&&choosePreset()>=0&&now-checkedAt<CAPACITY_MAX_AGE){phase=Phase.FIND;phaseSince=now;return waitFor("第 "+(selected+1)+" 个预设已提交 · 留在列表继续下一队");}
+                if(f.header&&f.rallyList&&remaining>0&&choosePreset()>=0&&now-checkedAt<CAPACITY_MAX_AGE){
+                    phase=Phase.FIND;phaseSince=now;
+                    // The list is already visible after deploy. Re-read its rows
+                    // promptly, never join from a row on the verification frame.
+                    return new Decision(Kind.WAIT,0,0,"第 "+(selected+1)+" 个预设已提交 · 留在列表继续下一队",300);
+                }
                 returnToMap(now);return waitFor("本批已提交，检查新的空位");
             }
             if(now-phaseSince>7000&&(f.formation||f.deploy)){

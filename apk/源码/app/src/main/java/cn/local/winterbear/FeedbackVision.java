@@ -34,7 +34,10 @@ final class FeedbackVision implements AutoCloseable {
         }catch(Exception e){return new Mat();}
     }
     private Point hit(Mat screen,Mat template,Rect region){
-        List<VisualLocator.Match> found=VisualLocator.findAdaptive(screen,template,region,.88,1,true);
+        boolean dialogButton=template==cancel||template==button||template==buttonV2;
+        List<VisualLocator.Match> found=dialogButton
+                ?VisualLocator.findCompact(screen,template,region,.88,1,true,null,null)
+                :VisualLocator.findAdaptive(screen,template,region,.88,1,true);
         return found.isEmpty()?null:VisualAnchor.from(found.get(0),template);
     }
     private Point near(Mat screen,Mat template,Point anchor,double l,double t,double r,double b){return hit(screen,template,VisualAnchor.near(anchor,l,t,r,b));}

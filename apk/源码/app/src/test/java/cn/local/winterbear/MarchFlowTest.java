@@ -4,6 +4,31 @@ import static org.junit.Assert.*;
 import static cn.local.winterbear.BearFlow.Kind;
 
 public class MarchFlowTest {
+    @Test public void captureRateLimitsAreBoundedAndNeverAuthorizeActions(){
+        MarchFlow f=flow();
+        assertEquals(500,f.captureBackoff());
+        assertEquals(1000,f.captureBackoff());
+        assertEquals(0,f.captureBackoff());
+        assertFalse(f.pending());
+        assertEquals(Kind.WAIT,f.next(map(2),1000).kind);
+        assertEquals(500,f.captureBackoff());
+        assertEquals(Kind.NAVIGATE,f.next(map(2),1900).kind);
+        assertEquals(0,f.captureBackoff());
+        f.stop();assertEquals(0,f.captureBackoff());
+    }
+    @Test public void fastFollowupOnlyUsesRowsFromTheNextList(){
+        MarchFlow f=flow();enter(f,2);
+        assertEquals(Kind.JOIN,f.next(list(),3000).kind);f.complete(true,3100);
+        assertEquals(Kind.PRESET,f.next(deploy(),4400).kind);f.complete(true,4500);
+        assertEquals(Kind.DEPLOY,f.next(deploy(0),5300).kind);f.complete(true,5400);
+        BearFlow.Decision next=f.next(list(),6700);
+        assertEquals(Kind.WAIT,next.kind);assertEquals(300,next.retryMillis);
+        BearFlow.Frame changed=list();changed.rows.clear();
+        changed.rows.add(new BearFlow.Row(0,925,1630,true,40));
+        BearFlow.Decision join=f.next(changed,7000);
+        assertEquals(Kind.JOIN,join.kind);assertEquals(1630,join.y);
+        assertEquals(1,f.selectedPreset());
+    }
     private static HuntMarches.Row clock(HuntMarches.Type type,int seconds){return new HuntMarches.Row(0,seconds,type);}
     private static BearFlow.Frame clocks(int used,HuntMarches.Row... rows){
         BearFlow.Frame frame=map(used);frame.queueClockSample=true;frame.queueRows=rows;return frame;

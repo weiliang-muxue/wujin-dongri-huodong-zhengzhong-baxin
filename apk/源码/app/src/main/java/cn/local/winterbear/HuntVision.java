@@ -155,6 +155,15 @@ final class HuntVision implements AutoCloseable {
         FieldMap map=fieldMap(image,gray,small,rows,true);
         return map==null?null:map.panel;
     }
+    // The target check consumes only map identity and drawer visibility. Keep
+    // the normal map controls, including the march fallback if city is hidden.
+    MarchPanel trapMap(Bitmap image,Mat small,Mat gray,int rows){
+        FieldMap map=fieldMap(image,gray,small,rows,false);
+        if(map==null)return null;
+        if(map.panel!=null)return map.panel;
+        if(MarchPanel.drawerTabBand(small)!=null)return locateMarchPanel(image,gray,small);
+        return MarchPanel.uncertain();
+    }
     Frame observe(Bitmap image,Mode mode){return observe(image,mode,false,false);}
     Frame verifyDispatch(Bitmap image,Mode mode){return observe(image,mode,false,true);}
     private Frame observe(Bitmap image,Mode mode,boolean navigation,boolean verifying){

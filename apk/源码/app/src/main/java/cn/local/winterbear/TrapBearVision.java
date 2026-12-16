@@ -35,12 +35,18 @@ final class TrapBearVision implements AutoCloseable {
     }
 
     private final Feature[] patterns=new Feature[5];
-    private final Mat field=new Mat(),scaled=new Mat();
+    private static final int[] WIDTHS={28,31,34,37,40,43,46,50,54,58,63,68,74,80};
+    private final Mat field=new Mat(),coarse=new Mat(),scaled=new Mat();
+    private final Mat[] fences=new Mat[WIDTHS.length],seeds=new Mat[WIDTHS.length];
 
     TrapBearVision(FeedbackVision.Assets assets){
         try(DataInputStream in=new DataInputStream(assets.open("reference/trap_features.bin"))){
             if(in.readInt()!=0x54423105)throw new IOException("bad trap descriptors");
             for(int i=0;i<patterns.length;i++)patterns[i]=new Feature(in);
+            for(int i=0;i<WIDTHS.length;i++){
+                patterns[0].resize(fences[i]=new Mat(),WIDTHS[i]/(double)patterns[0].contrast.cols());
+                Imgproc.resize(fences[i],seeds[i]=new Mat(),new Size(),.5,.5,Imgproc.INTER_AREA);
+            }
         }catch(IOException e){
             close();
             throw new IllegalStateException("白熊识别数据不可用",e);
@@ -66,12 +72,25 @@ final class TrapBearVision implements AutoCloseable {
         // Match across the entire width at every scale, including after a drag.
         // Reuse the map detector's grayscale frame. No screen OCR or second capture.
         Imgproc.resize(mapGray,field,new Size(270,Math.round(mapGray.rows()*270./mapGray.cols())),0,0,Imgproc.INTER_AREA);
-        Rect area=new Rect(0,0,field.cols(),field.rows());
+        Imgproc.resize(field,coarse,new Size(),.5,.5,Imgproc.INTER_AREA);
         double best=0,bx=0,by=0,scale=0;
-        for(int width:new int[]{28,31,34,37,40,43,46,50,54,58,63,68,74,80}){
-            double zoom=width/(double)patterns[0].contrast.cols();
-            patterns[0].resize(scaled,zoom);
-            for(Match fence:VisualLocator.find(field,scaled,area,.46,5,false)){
+        for(int i=0;i<WIDTHS.length;i++){
+            double zoom=WIDTHS[i]/(double)patterns[0].contrast.cols();
+            Mat fenceTemplate=fences[i];
+            // Propose at half size across the whole playable width. The fence
+            // must lie 54*zoom below a valid torso, regardless of map position.
+            int top=Math.max(0,(int)Math.floor((field.rows()*.10+54*zoom-fenceTemplate.rows()*.5)/2)-2);
+            int bottom=Math.min(coarse.rows(),(int)Math.ceil((field.rows()*.86+54*zoom+fenceTemplate.rows()*.5)/2)+2);
+            Rect area=new Rect(0,top,coarse.cols(),bottom-top);
+            for(Match seed:VisualLocator.find(coarse,seeds[i],area,.42,8,false)){
+                // A coarse peak alone cannot authorize a tap. Recheck the fence
+                // and the bear at the original resolution and acceptance scores.
+                int l=(int)Math.round(seed.x*2-fenceTemplate.cols()*.5)-4;
+                int t=(int)Math.round(seed.y*2-fenceTemplate.rows()*.5)-4;
+                Rect near=new Rect(l,t,fenceTemplate.cols()+8,fenceTemplate.rows()+8);
+                List<Match> hits=VisualLocator.find(field,fenceTemplate,near,.46,1,false);
+                if(hits.isEmpty())continue;
+                Match fence=hits.get(0);
                 // Aim inside the bear's torso. Its head swings during an attack.
                 double x=fence.x,y=fence.y-54*zoom;
                 if(y<field.rows()*.10||y>field.rows()*.86)continue;
@@ -92,7 +111,9 @@ final class TrapBearVision implements AutoCloseable {
         frame.bearSize=(int)Math.round(scale*50*frame.screenWidth/field.cols());
     }
     public void close(){
-        field.release();scaled.release();
+        field.release();coarse.release();scaled.release();
+        for(Mat fence:fences)if(fence!=null)fence.release();
+        for(Mat seed:seeds)if(seed!=null)seed.release();
         for(Feature pattern:patterns)if(pattern!=null)pattern.contrast.release();
     }
 }

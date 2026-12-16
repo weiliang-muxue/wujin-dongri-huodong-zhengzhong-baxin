@@ -527,7 +527,21 @@ public final class BearService extends AccessibilityService {
                     }
                     public void onFailure(int code){
                         if(id!=captureId||destroyed)return;finishScreenshot(sample);
-                        if(requestGeneration==generation)pause("截图失败（"+code+"），请确认屏幕已解锁且游戏允许截图");
+                        if(requestGeneration!=generation)return;
+                        if(code==ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT&&!sample&&!checkingMap&&flow.running){
+                            long delay=flow.captureBackoff();
+                            if(delay>0){
+                                expiredObservation=null;
+                                setStatus("截图间隔过短，稍后自动重试");
+                                // Restart the cycle, including foreground and overlay
+                                // checks. Never reuse the rejected capture's timestamp.
+                                main.postDelayed(tick,delay);
+                                return;
+                            }
+                            pause("系统连续限制截图频率，请稍后继续");
+                            return;
+                        }
+                        pause("截图失败（"+code+"），请确认屏幕已解锁且游戏允许截图");
                     }
                 });
             } catch(Exception e){finishScreenshot(sample);if(requestGeneration==generation)pause("截图不可用："+e.getClass().getSimpleName());}

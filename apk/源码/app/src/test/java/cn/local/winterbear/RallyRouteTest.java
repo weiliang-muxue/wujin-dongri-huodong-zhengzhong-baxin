@@ -118,6 +118,97 @@ public class RallyRouteTest {
         assertEquals(Kind.NAVIGATE,m.next(map,10100).kind);
         assertEquals(1,m.selectedPreset());
     }
+    @Test public void unreadableOrdinaryCounterStillRequiresTwoMapAndTwoBearFrames(){
+        MarchFlow m=proactive(true);
+        Frame target=bearAt(-1,180,1100);
+        assertEquals(250,m.next(target,1100).retryMillis);
+        assertFalse(m.needsMapEntry());
+        target.ageMillis=250;
+        assertEquals(Kind.WAIT,m.next(target,1350).kind);
+        assertEquals(MarchFlow.Phase.MAP,m.phase);
+        target.ageMillis=0;
+        assertEquals(200,m.next(target,1600).retryMillis);
+        assertEquals(MarchFlow.Phase.RALLY_TARGET,m.phase);
+        assertEquals(Kind.WAIT,m.next(target,1800).kind);
+        assertEquals(Kind.WAIT,m.next(bearAt(-1,550,1200),2050).kind);
+        Decision tap=m.next(bearAt(-1,552,1203),2300);
+        assertEquals(Kind.NAVIGATE,tap.kind);
+        assertEquals(552,tap.x);assertEquals(1203,tap.y);
+    }
+    @Test public void uncertainSpecialBarGivesFollowersAnUninterruptedPairOfReadings(){
+        MarchFlow m=proactive(true);
+        Frame target=bearAt(2,220,920);
+        assertEquals(Kind.WAIT,m.next(target,1000).kind);
+        target.specialMarch=SpecialMarchState.Visibility.UNKNOWN;
+        assertEquals(Kind.WAIT,m.next(target,1250).kind);
+        target.specialMarch=SpecialMarchState.Visibility.ABSENT;
+        assertEquals(Kind.NAVIGATE,m.next(target,1800).kind);
+        assertEquals(MarchFlow.Phase.ENTER_LIST,m.phase);
+        assertNotEquals(m.rallyTeam-1,m.selectedPreset());
+    }
+    @Test public void leaderIsIndependentOfFollowerPresetBackoff(){
+        MarchFlow m=flow();m.setPresets(3);m.startParallel(1000,2);
+        enter(m,1);
+        m.presetX[0]=0; // Lost the only follower between navigation and list confirmation.
+        assertEquals(Kind.WAIT,m.next(list(),2700).kind);
+        assertEquals(MarchFlow.Phase.RETURN_MAP,m.phase);
+        Frame target=bearAt(1,770,1250);
+        assertEquals(Kind.WAIT,m.next(target,3500).kind);
+        assertEquals(Kind.WAIT,m.next(target,4300).kind);
+        assertEquals(Kind.WAIT,m.next(target,4550).kind);
+        assertEquals(MarchFlow.Phase.RALLY_TARGET,m.phase);
+        assertEquals(Kind.WAIT,m.next(target,4800).kind);
+        assertEquals(Kind.NAVIGATE,m.next(target,5050).kind);
+    }
+    @Test public void emptyOrExpiringListRechecksAReturningLeader(){
+        for(boolean expiring:new boolean[]{false,true}){
+            MarchFlow m=proactive(true);
+            Frame busy=bearAt(1,220,1000);
+            busy.specialMarch=SpecialMarchState.Visibility.PRESENT;
+            assertEquals(Kind.WAIT,m.next(busy,1000).kind);
+            assertEquals(Kind.NAVIGATE,m.next(busy,1600).kind);m.complete(true,1700);
+            Frame page=list();page.rows.clear();
+            if(expiring)page.rows.add(new Row(0,900,700,true,8));
+            assertEquals(expiring?Kind.SCROLL:Kind.WAIT,m.next(page,3000).kind);
+            if(expiring)m.complete(true,3100);
+            Decision back=m.next(page,21600);
+            assertEquals(Kind.BACK,back.kind);assertEquals(page.backX,back.x);
+            m.complete(true,21700);
+            Frame home=bearAt(-1,210,950);
+            assertEquals(Kind.WAIT,m.next(home,22500).kind);
+            assertEquals(Kind.WAIT,m.next(home,23300).kind);
+            assertEquals(Kind.WAIT,m.next(home,23550).kind);
+            assertEquals(MarchFlow.Phase.RALLY_TARGET,m.phase);
+            assertEquals(Kind.WAIT,m.next(home,23800).kind);
+            assertEquals(Kind.NAVIGATE,m.next(home,24050).kind);
+        }
+    }
+    @Test public void listReviewNeverInventsABackButtonOrSkipsAnAvailableRally(){
+        MarchFlow m=proactive(true);enter(m,0);
+        Frame page=list();page.rows.clear();page.backX=page.backY=0;
+        assertEquals(Kind.WAIT,m.next(page,21600).kind);
+        assertEquals(MarchFlow.Phase.RETURN_MAP,m.phase);
+        assertFalse(m.pending());
+        m=proactive(true);enter(m,0);
+        assertEquals(Kind.JOIN,m.next(list(),21600).kind);
+    }
+    @Test public void leaderHandoffReadsFreshVacanciesBeforeFollowingWithoutReusingLeader(){
+        MarchFlow m=atTrap();
+        assertEquals(Kind.JOIN,m.next(card(""),4000).kind);m.complete(true,4100);
+        assertEquals(Kind.NAVIGATE,m.next(rallyDialog(),5000).kind);m.complete(true,5100);
+        assertEquals(Kind.PRESET,m.next(deploy(0),6000).kind);m.complete(true,6100);
+        assertEquals(Kind.DEPLOY,m.next(deploy(0),7000).kind);m.complete(true,7100);
+        // The special bar has not appeared yet. Keep its reservation while
+        // letting the other six presets follow on fresh, matching readings.
+        Frame target=bearAt(2,300,1000);
+        assertEquals(550,m.next(target,8000).retryMillis);
+        assertEquals(Kind.WAIT,m.next(target,8550).kind);
+        target.marchUsed=3;
+        assertEquals(Kind.WAIT,m.next(target,9100).kind);
+        assertEquals(Kind.NAVIGATE,m.next(target,9650).kind);
+        assertEquals(MarchFlow.Phase.ENTER_LIST,m.phase);
+        assertEquals(1,m.selectedPreset());
+    }
     @Test public void seventhCanFollowWithoutASavedTapPoint(){
         MarchFlow m=flow();m.setPresets(127);m.startParallel(1000,1);
         m.presetX[6]=m.presetY[6]=0;m.nextPreset=6;
