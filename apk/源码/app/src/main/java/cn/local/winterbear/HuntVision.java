@@ -320,7 +320,11 @@ final class HuntVision implements AutoCloseable {
         }
         return clear>=10;
     }
-    private java.util.List<org.opencv.core.Rect> orangeButtons(Mat rgba){
+    void bearControls(Mat rgba,Mat gray,FeedbackVision.Assets assets,boolean card,BearFlow.Frame f){
+        if(card)TrapCardVision.card(rgba,gray,templates,assets,f);
+        else TrapCardVision.dialog(rgba,gray,templates,f);
+    }
+    static java.util.List<org.opencv.core.Rect> orangeButtons(Mat rgba){
         java.util.List<org.opencv.core.Rect> result=new java.util.ArrayList<>();
         java.util.List<MatOfPoint> contours=new java.util.ArrayList<>();Mat mask=new Mat(),hierarchy=new Mat();
         try{

@@ -28,6 +28,28 @@ final class CountdownDigits {
     int read(byte[] gray,int width,int height){
         return read(gray,width,height,false,190);
     }
+    // Small compressed list clocks may merge two strokes or lose a colon
+    // at the usual contrast. Require a pair of complete, identical HH:MM:SS
+    // readings. An ambiguous timer is never assembled from separate digits.
+    int readList(byte[] gray,int width,int height){
+        int usual=read(gray,width,height);
+        if(usual>=0)return usual;
+        int value=-1;
+        boolean confirmed=false;
+        for(int t:new int[]{170,200}){
+            int first=read(gray,width,height,false,t);
+            int second=read(gray,width,height,false,t+10);
+            if(first>=0 && second>=0){
+                if(first!=second)return -1;
+                confirmed=true;
+            }
+            int candidate=first>=0?first:second;
+            if(candidate<0)continue;
+            if(value>=0&&value!=candidate)return -1;
+            value=candidate;
+        }
+        return confirmed?value:-1;
+    }
     int readSmall(byte[] gray,int width,int height){
         int value=-1;
         for(int threshold:new int[]{150,170,190,210}){

@@ -58,6 +58,6 @@ final class CountdownVision {
     private int readCrop(Mat crop){
         byte[] pixels=new byte[(int)crop.total()];
         crop.get(0,0,pixels);
-        return digits.read(pixels,crop.cols(),crop.rows());
+        return digits.readList(pixels,crop.cols(),crop.rows());
     }
 }

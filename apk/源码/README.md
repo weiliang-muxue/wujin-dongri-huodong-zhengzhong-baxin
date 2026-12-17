@@ -4,9 +4,13 @@ JDK 17、Gradle 8.9、Android SDK 35 extension 15、Build Tools 35.0.0。设置 
 
 构建：`gradlew.bat :app:testEngine :app:assembleRelease :app:lintRelease`。
 
-全部验证通过后，将 app/build/outputs/apk/release/app-release.apk 复制到上一级，命名为 无尽冬日助手-2.1.28.apk。
+全部验证通过后，将 app/build/outputs/apk/release/app-release.apk 复制到上一级，命名为 无尽冬日助手-2.1.29.apk。
 
-检查成品使用 `python tools/verify_android_package.py ../无尽冬日助手-2.1.28.apk --version 2.1.28`。另用 Android Build Tools 的 `apksigner verify --print-certs` 与 `zipalign -c -P 16 -v 4` 校验签名及对齐。任何回归或成品校验失败均应停止交付。此脚本的素材和文案检查不能替代流程回归或手机实测。
+检查成品使用 `python tools/verify_android_package.py ../无尽冬日助手-2.1.29.apk --version 2.1.29`。另用 Android Build Tools 的 `apksigner verify --print-certs` 与 `zipalign -c -P 16 -v 4` 校验签名及对齐。任何回归或成品校验失败均应停止交付。此脚本的素材和文案检查不能替代流程回归或手机实测。
+
+### 2.1.29 白熊卡片与出征后复查
+
+桌面回放 `BearSessionReplayCheck`、`RallyBannerReplayCheck` 和 `TrapCardReplayCheck` 依次传入 OpenCV 动态库、assets 目录、layout.properties、外部抽帧目录。卡片测试另传历史样本目录。流程回放使用 432×960 源帧，文件名如 `f95.png` 和 `f96h.png`，分别对应第 95 秒和第 96.5 秒。测试用模拟时钟和模拟触控回调，检查出征前后所选编队、页面切换及满队后停止点击。样本不入库。复现条件及真机验证范围见打熊识别优化记录第十八轮。
 
 ### 2.1.28 打熊识别与队列调度
 

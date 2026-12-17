@@ -16,8 +16,12 @@ final class RallyWords {
     static void card(List<Line> lines, BearFlow.Frame f) {
         Line title=null,button=null;
         for(Line l:lines){
-            if(l.text.contains("狩猎陷阱")||l.text.contains("捕熊陷阱")||l.text.contains("狩猎巨熊")){
-                if(title==null||title.y>l.y)title=l;
+            // A map marker or a chat invitation behind a different monster is
+            // not a card title. The active event displays 等级1 变异巨熊.
+            if(l.text.equals("狩猎陷阱")||l.text.equals("捕熊陷阱")||l.text.equals("狩猎巨熊")
+                    ||l.text.matches("(等级[0-9]{1,2})?变异巨熊")){
+                if(title!=null)return;
+                title=l;
             }
             if(l.text.equals("集结")||l.text.equals("发起集结")||l.text.equals("集结攻击")){
                 if(button!=null)return;
@@ -25,6 +29,12 @@ final class RallyWords {
             }
         }
         if(title==null||button==null||button.y<=title.y)return;
+        if(f.screenWidth>0){
+            double dy=(button.y-title.y)/(double)f.screenWidth;
+            double dx=(button.x-title.x)/(double)f.screenWidth;
+            if(dy<.12||dy>.55||Math.abs(dx)>.30)return;
+            if(title.text.endsWith("变异巨熊")&&(dx<.03||dy>.41))return;
+        }
         f.trapCard=true;
         f.rallyButtonX=button.x;f.rallyButtonY=button.y;
     }

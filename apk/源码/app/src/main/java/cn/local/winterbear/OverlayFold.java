@@ -114,7 +114,8 @@ public final class OverlayFold {
         String next=idleStatus;
         if(running){
             next="运行中";
-            if(message.contains("等待")){
+            if(message.contains("自动复查"))next="复查中";
+            else if(message.contains("等待")){
                 if(message.contains("回城"))next="等待回城";
                 else if(message.contains("空位"))next="等待空位";
                 else if(message.contains("窗口")||message.contains("前台"))next="等待游戏";

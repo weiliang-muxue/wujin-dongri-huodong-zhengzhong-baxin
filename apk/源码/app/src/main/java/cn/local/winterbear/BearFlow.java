@@ -16,7 +16,7 @@ public final class BearFlow {
         public Row(int order,int x,int y,boolean available,int secondsLeft) {this.order=order;this.x=x;this.y=y;this.available=available;this.secondsLeft=secondsLeft;}
     }
     public static final class Frame {
-        public boolean header, deploy;
+        public boolean header, deploy, rallyBanner;
         public boolean map, formation, autoJoin, navigationBack;
         public boolean marchHidden, rallyList, troopOverflow, worldMapChrome;
         public SpecialMarchState.Visibility specialMarch=SpecialMarchState.Visibility.UNKNOWN;

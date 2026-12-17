@@ -222,9 +222,14 @@ final class Matcher implements AutoCloseable {
         f.screenWidth=w;f.screenHeight=height;
         if(config.activeRally() && (phase==MarchFlow.Phase.RALLY_CARD||phase==MarchFlow.Phase.RALLY_DIALOG)){
             stage=phase==MarchFlow.Phase.RALLY_CARD?"核对陷阱和集结按钮":"确认发起集结窗口";
+            prepareMap();
+            if(navigation==null)navigation=new HuntVision(config::openAsset,(b,r)->"");
+            navigation.bearControls(mapSmall,mapGray,config::openAsset,phase==MarchFlow.Phase.RALLY_CARD,f);
+            if(f.trapCard||f.rallyStartX>0)return f;
             List<RallyWords.Line> text=counter.controls(currentBitmap,new Rect(w/20,height/6,w*19/20,height*5/6));
             if(phase==MarchFlow.Phase.RALLY_CARD)RallyWords.card(text,f);
             else RallyWords.dialog(text,f);
+            TrapCardVision.checkTextButton(mapSmall,f);
             if(f.trapCard||f.rallyStartX>0)return f;
             // If the card did not open, a clean map is needed to resume following.
             f.map=mapPanel()!=null;
@@ -233,6 +238,7 @@ final class Matcher implements AutoCloseable {
         boolean expectMap=phase==MarchFlow.Phase.MAP || phase==MarchFlow.Phase.RETURN_MAP || phase==MarchFlow.Phase.RALLY_TARGET;
         Hit header=null,formation=null,deploy=null;
         boolean expectFormation=phase==MarchFlow.Phase.FORMATION||phase==MarchFlow.Phase.SEND
+                ||phase==MarchFlow.Phase.RETURN_MAP||phase==MarchFlow.Phase.RETURN_LIST
                 ||phase==MarchFlow.Phase.RALLY_FORMATION||phase==MarchFlow.Phase.RALLY_VERIFY
                 ||phase==MarchFlow.Phase.VERIFY;
         boolean targetOnly=!mapOnly&&config.activeRally()&&(phase==MarchFlow.Phase.RALLY_TARGET
@@ -247,7 +253,11 @@ final class Matcher implements AutoCloseable {
                 deploy=nearConfigured("deploy");
                 if(deploy!=null)formation=localFormation();
             }
-            if(header==null&&formation==null){
+            // The standalone client and the Mini Program put the same strip at
+            // different heights. The title may be the only unavailable sample.
+            if(header==null && formation==null && !mapOnly && !targetOnly)
+                readListStrip(f);
+            if(header==null&&formation==null&&!f.rallyList){
                 if(!expectMap)panel=mapPanel();
                 if(panel==null)header=unique("header",new Rect(0,0,w*3/4,height/2));
             }
@@ -266,22 +276,7 @@ final class Matcher implements AutoCloseable {
             }
             return f;
         }
-        f.header=header!=null;
-        // The title can be obscured or a saved crop may belong to another
-        // client. A tab or a back arrow alone must never authorize a tap.
-        List<RallyOrder.Detection> verifiedRows=null;
-        if(!f.header&&!f.map&&(phase==MarchFlow.Phase.ENTER_LIST||phase==MarchFlow.Phase.FIND
-                ||phase==MarchFlow.Phase.RETURN_LIST)&&config.rallyReady()&&!config.customRallyReady()){
-            Hit tab=nearConfigured("rally_tab"),back=nearConfigured("back");
-            if(tab!=null&&back!=null&&tab.y>back.y){
-                List<RallyOrder.Detection> rows=standardRallies(w,height);
-                if(rows.stream().anyMatch(row->row.available&&row.joinY>tab.y)){
-                    verifiedRows=rows;
-                    f.header=true;f.rallyList=true;f.rallyX=tab.x;f.rallyY=tab.y;
-                    f.backX=back.x;f.backY=back.y;
-                }
-            }
-        }
+        f.header=header!=null||f.rallyList;
         // A recognised rally page has no map counters or preset flags. Avoid
         // searching every absent template over this large screenshot.
         if(header!=null){
@@ -289,7 +284,7 @@ final class Matcher implements AutoCloseable {
             if(tab!=null){f.rallyX=tab.x;f.rallyY=tab.y;f.rallyList=true;}
             Hit back=locate("back",new Rect(0,0,w/3,height/2));
             if(back!=null){f.backX=back.x;f.backY=back.y;}
-        }else if(verifiedRows==null){
+        }else if(!f.rallyList){
             if(!f.map){
                 if(formation!=null)feedback().observeErrors(gray,f,w,height);
                 else feedback().observe(gray,f,w,height);
@@ -354,12 +349,16 @@ final class Matcher implements AutoCloseable {
             Hit alliance=nearConfigured("alliance");if(alliance!=null&&config.has("war")&&config.has("rally_tab")){f.allianceX=alliance.x;f.allianceY=alliance.y;}
             return f;
         }
+        if(f.rallyList && RallyBanner.visible(color)){
+            f.rallyBanner=true;
+            return f;
+        }
         // Verification only needs the page/dispatch controls. Picking rows or
         // reading their clocks here can make the map-return confirmation itself stale.
         if(f.rallyList && (phase==MarchFlow.Phase.MAP || phase==MarchFlow.Phase.RETURN_MAP
                 || phase==MarchFlow.Phase.VERIFY || phase==MarchFlow.Phase.FORMATION || phase==MarchFlow.Phase.SEND))return f;
-        if(phase==MarchFlow.Phase.RALLY_VERIFY
-                ||(phase==MarchFlow.Phase.VERIFY && (f.formation||f.deploy)))return f;
+        if(phase==MarchFlow.Phase.RALLY_VERIFY || phase==MarchFlow.Phase.RETURN_MAP
+                || (phase==MarchFlow.Phase.RETURN_LIST && !f.rallyList) || phase==MarchFlow.Phase.VERIFY)return f;
         if(f.formation||f.deploy){
             stage="识别预设编队";
             for(int i=0;i<f.savedPreset.length;i++){
@@ -375,7 +374,7 @@ final class Matcher implements AutoCloseable {
         }
         if(f.rallyList && !f.deploy && config.rallyReady() && !config.customRallyReady()) {
             stage="识别巨熊集结";
-            List<RallyOrder.Detection> detections=verifiedRows;
+            List<RallyOrder.Detection> detections=null;
             if(detections==null && expired!=null && expired.rallyList && !expired.rows.isEmpty()){
                 // The small matcher verifies both the bear and its green button on
                 // this image. Old positions only tell us whether it covered the rows.
@@ -421,6 +420,54 @@ final class Matcher implements AutoCloseable {
             }
         }
         return f;
+    }
+    // A return arrow and selected tab must move together. Confirm the body
+    // independently, even when all the plus buttons are grey. This only
+    // identifies the page. A join still needs a bear, green + and live timer.
+    private void readListStrip(BearFlow.Frame f){
+        preparePixels();
+        if(!config.rallyReady()||!hasRallyBands())return;
+        int width=gray.cols();
+        Mat arrow=template("back"),tab=template("rally_tab");
+        if(arrow==null||tab==null)return;
+        VisualLocator.Match back=VisualLocator.uniqueAdaptive(gray,arrow,
+                new org.opencv.core.Rect(0,0,width/4,Math.min(gray.rows(),width*2/3)),config.threshold(),true);
+        if(back==null)return;
+        double unit=back.width/102.;
+        VisualAnchor anchor=new VisualAnchor(back.x,back.y,unit);
+        VisualLocator.Match selected=VisualLocator.uniqueAdaptive(gray,tab,
+                VisualAnchor.near(anchor,45,65,225,200),config.threshold(),true);
+        if(selected==null || Math.abs(selected.width/(double)tab.cols()-back.width/(double)arrow.cols())>.20
+                || Math.abs(selected.x-back.x-132*unit)>45*unit
+                || Math.abs(selected.y-back.y-130*unit)>35*unit)return;
+        f.header=true;f.rallyList=true;
+        f.backX=(int)Math.round(back.x/scale);f.backY=(int)Math.round(back.y/scale);
+        f.rallyX=(int)Math.round(selected.x/scale);f.rallyY=(int)Math.round(selected.y/scale);
+    }
+
+    // A rally row has a wide brick-red timer band above a light panel.
+    // Detect the pattern on a tiny copy, without assuming a row index or offset.
+    private boolean hasRallyBands(){
+        int width=48,height=(int)Math.round(width*(double)color.rows()/color.cols());
+        Mat small=new Mat();
+        try{
+            Imgproc.resize(color,small,new Size(width,height),0,0,Imgproc.INTER_AREA);
+            byte[] rgb=new byte[height*width*3];
+            small.get(0,0,rgb);
+            int lastBand=-1;
+            for(int y=0;y<height;y++){
+                int red=0,pale=0;
+                for(int x=3;x<width-3;x++){
+                    int pos=(width*y+x)*3;
+                    int r=rgb[pos]&255,g=rgb[pos+1]&255,b=rgb[pos+2]&255;
+                    if(r>115&&r<216&&r>g+42&&Math.abs(g-b)<32)red++;
+                    if(r>208&&g>181&&b>170)pale++;
+                }
+                if(red>=26)lastBand=y;
+                if(pale>=20&&lastBand>=0&&y>lastBand&&y-lastBand<=5)return true;
+            }
+            return false;
+        }finally{small.release();}
     }
     private int rowDistance(){return Math.max(24,config.height()/12);}
     // A disabled grey plus has the same shape as an enabled one. Only reject

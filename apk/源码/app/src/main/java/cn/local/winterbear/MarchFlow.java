@@ -30,7 +30,7 @@ final class MarchFlow {
     private long dialogSince,markerMissingSince=-1;
     private long rallyDeadline=-1;
     private boolean charged;
-    private boolean session;
+    private boolean session,seenMap;
     private boolean singleDispatched,singleObserved;
     private HuntMarches bearMarch;
     private int baselineUsed,clockCount=-1,forecastCount=-1;
@@ -52,7 +52,7 @@ final class MarchFlow {
         rateLimitRetries=0;
         specialMarch.reset();
         clearMapAt=bearAt=openedAt=-1;nextSearchAt=0;
-        session=true;running=true;pending=null;phase=Phase.MAP;phaseSince=now;waitUntil=now;lastScroll=now;
+        seenMap=false;session=true;running=true;pending=null;phase=Phase.MAP;phaseSince=now;waitUntil=now;lastScroll=now;
         singleDispatched=singleObserved=false;bearMarch=null;baselineUsed=-1;clearClock();knownCapacity=MarchCount.DEFAULT_CAPACITY;
         deadline=now+Math.max(1,Math.min(30,maxMinutes))*60_000L;
         checkedAt=-1;unknownSince=-1;lastNav=-1;remaining=0;charged=false;attemptedMask=0;retryAt=0;
@@ -204,7 +204,19 @@ final class MarchFlow {
     private void avoidLastRow(long now){failedRowY=lastJoinY;avoidRowUntil=now+12000;}
     private Decision unrecognized(long now,String message){
         if(unknownSince<0)unknownSince=now;
-        return now-unknownSince>=15000?pause(message):waitFor(message+" · 正在重新识别");
+        if(now-unknownSince<15000)return waitFor(message+" · 正在重新识别");
+        if(seenMap && (phase==Phase.MAP||phase==Phase.RALLY_TARGET))
+            return new Decision(Kind.WAIT,0,0,"请显示野外地图和行军栏 · 自动复查",1800);
+        return pause("已停止 · "+message);
+    }
+    // A missing page after a delivered tap is not a failure or evidence of
+    // success. Keep both reservations and the original deadline. Do not send
+    // another gesture until we see this step's outcome on a fresh screenshot.
+    private Decision awaitDispatch(long now){
+        long seconds=Math.max(0,now-phaseSince)/1000;
+        if(seconds>=7)
+            return new Decision(Kind.WAIT,0,0,"出征未确认 · 请回到地图，自动复查",1500);
+        return new Decision(Kind.WAIT,0,0,"出征已点击 · 核对页面 "+seconds+" 秒",500);
     }
     private Decision navigate(int node,int x,int y,long now,String message){
         if(lastNav==node)return now-phaseSince>8000?pause("页面没有切换，请检查入口取样"):waitFor("等待页面切换");
@@ -348,7 +360,7 @@ final class MarchFlow {
                 phase=Phase.RALLY_TARGET;phaseSince=now;waitUntil=now+3000;unknownSince=-1;checkedAt=-1;
                 return new Decision(Kind.WAIT,0,0,"已提交第 "+submitted+" 次主动集结 · 等待特殊队列确认回城",3000);
             }
-            return unrecognized(now,"等待出征结果");
+            return awaitDispatch(now);
         }
         return waitFor("等待画面");
     }
@@ -377,6 +389,14 @@ final class MarchFlow {
                 return pause("主动集结已提交，但地图上持续未识别到“特殊”行军栏，请确认是否出征成功，或检查特殊栏是否被遮挡");
         }
         if((f.map&&f.header)||(f.map&&f.formation)||(f.header&&f.formation))return pause("页面识别冲突，请重新取样");
+        if(f.map && (f.marchHidden || MarchCount.valid(f.marchUsed,f.marchCapacity)))seenMap=true;
+        // A two-line warning over a rally list can arrive before formation,
+        // after deployment or while selecting the next row. Neither infer a
+        // successful send nor spend another estimated slot on the same list.
+        if(!dry && f.rallyBanner && f.header && f.rallyList && phase!=Phase.RETURN_MAP){
+            charged=false;unknownSince=-1;clearClock();returnToMap(now);
+            return new Decision(Kind.WAIT,0,0,"集结列表有提示 · 回地图核对空位",350);
+        }
         // Fresh starts can still be on another activity's page. The proactive
         // target phase shares the same bounded recovery as following; do not
         // apply it to a rally dialog/formation opened by this task itself.
@@ -436,7 +456,13 @@ final class MarchFlow {
                 phaseSince=now;unknownSince=-1;resetJoinBatch();resetEvidence();
                 return waitFor(activeRally&&!parallel?"已回地图，确认主动集结目标":"已回地图，检查新空位");
             }
-            if(now-returnSince>20000||backAttempts>=6)return pause("未能返回野外地图，请核对当前页面");
+            if(backAttempts>=6)return pause("未能返回野外地图，请核对当前页面");
+            if(now-returnSince>20000){
+                if(!seenMap)return pause("未能返回野外地图，请核对当前页面");
+                // No more back taps after the navigation deadline. A manual
+                // return to the field still resumes the original session.
+                return new Decision(Kind.WAIT,0,0,"请返回野外地图 · 自动复查",1800);
+            }
             if(f.worldX>0){backAttempts++;return act(Kind.NAVIGATE,f.worldX,f.worldY,Phase.RETURN_MAP,"进入野外检查空位");}
             if((f.header||f.formation||f.deploy||f.warX>0||f.rallyX>0)&&f.backX>0){backAttempts++;return act(Kind.BACK,f.backX,f.backY,Phase.RETURN_MAP,"返回地图检查新的空位");}
             return waitFor("等待可识别的返回页面");
@@ -446,7 +472,8 @@ final class MarchFlow {
             if(!f.map){
                 if(f.worldX>0)return act(Kind.NAVIGATE,f.worldX,f.worldY,Phase.MAP,"进入野外查看行军状态");
                 if(f.header||f.formation||f.warX>0||f.rallyX>0){returnToMap(now);return waitFor("先确认地图状态，再连续跟车");}
-                return unrecognized(now,"未识别游戏地图");
+                resetEvidence();clearClock();
+                return unrecognized(now,"未识别野外地图，请放大地图");
             }
             int reading=marchHidden?-2:f.marchUsed;
             int capacity=marchHidden?knownCapacity:f.marchCapacity;
@@ -579,20 +606,21 @@ final class MarchFlow {
                 submitted++;nextPreset=(selected+1)%PresetOrder.COUNT;attemptedMask|=1<<selected;charged=false;unknownSince=-1;
                 int presets=0;for(boolean active:enabled)if(active)presets++;
                 singleDispatched=presets==1;singleObserved=false;bearMarch=null;
-                if(f.header&&f.rallyList&&remaining>0&&choosePreset()>=0&&now-checkedAt<CAPACITY_MAX_AGE){
+                if(f.header&&f.rallyList&&now-phaseSince<7000&&remaining>0&&choosePreset()>=0&&now-checkedAt<CAPACITY_MAX_AGE){
                     phase=Phase.FIND;phaseSince=now;
                     // The list is already visible after deploy. Re-read its rows
                     // promptly, never join from a row on the verification frame.
                     return new Decision(Kind.WAIT,0,0,"第 "+(selected+1)+" 个预设已提交 · 留在列表继续下一队",300);
                 }
-                returnToMap(now);return waitFor("本批已提交，检查新的空位");
+                returnToMap(now);
+                return new Decision(Kind.WAIT,0,0,"已离开出征页 · 回地图复查空位",300);
             }
             if(now-phaseSince>7000&&(f.formation||f.deploy)){
                 // Never repeat a deploy click while its outcome is ambiguous.
                 nextPreset=(selected+1)%PresetOrder.COUNT;attemptedMask|=1<<selected;returnToList(now);avoidLastRow(now);
                 return waitFor("未确认出征结果，保留一次空位占用，返回列表继续");
             }
-            return unrecognized(now,"等待出征结果");
+            return awaitDispatch(now);
         }
         return waitFor("等待画面");
     }

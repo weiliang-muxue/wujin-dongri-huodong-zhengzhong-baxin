@@ -106,7 +106,7 @@ public final class BearService extends AccessibilityService {
         updateControls();
     }
     private void updateControls(){
-        if(bubbleFold!=null)bubbleFold.updateStatus(flow.running,checkingMap||capturing?"识别中":bearRunStarted||flow.canResume(SystemClock.elapsedRealtime())?"已暂停":"待开始",status);
+        if(bubbleFold!=null)bubbleFold.updateStatus(flow.running,checkingMap||capturing?"识别中":flow.canResume(SystemClock.elapsedRealtime())?"已暂停":bearRunStarted?"已停止":"待开始",status);
         if(moreButton!=null)moreButton.setVisibility(!captureMode.isEmpty()&&!flow.running&&!checkingMap&&!capturing?View.VISIBLE:View.GONE);
         if(runButton!=null){
             String label=flow.running?"暂停":checkingMap?"读取中":captureMode.equals("auto_map")?"连接":!captureMode.isEmpty()?"取样":config.dry()?"识别":flow.canResume(SystemClock.elapsedRealtime())?"继续":"开始";
@@ -623,6 +623,12 @@ public final class BearService extends AccessibilityService {
         if(dragging||!BearOverlayGuard.inputClear(bubbleBounds,x1,y1,x2,y2,overlayDp(8))){deferObstructedGesture();return;}
         GestureDescription description=new GestureDescription.Builder().addStroke(new GestureDescription.StrokeDescription(path,0,duration)).build();
         long now=SystemClock.elapsedRealtime();
+        // The back arrow can be replaced by the profile avatar as soon
+        // as a manually submitted formation returns to the map.
+        if(decision.kind==BearFlow.Kind.BACK && now-capturedAt>1000){
+            flow.deferPending();setStatus("返回前重新确认页面");
+            main.postDelayed(tick,250);return;
+        }
         if(!BearFlow.Frame.fresh(now-capturedAt)){
             flow.deferPending();setStatus(flow.waitForFreshFrame(now).message);
             main.postDelayed(tick,250);return;

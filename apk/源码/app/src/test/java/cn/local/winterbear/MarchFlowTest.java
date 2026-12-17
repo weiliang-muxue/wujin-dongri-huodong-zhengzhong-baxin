@@ -4,6 +4,89 @@ import static org.junit.Assert.*;
 import static cn.local.winterbear.BearFlow.Kind;
 
 public class MarchFlowTest {
+    private static MarchFlow afterFollowTap(){
+        MarchFlow m=flow();enter(m,2);
+        assertEquals(Kind.JOIN,m.next(list(),3000).kind);m.complete(true,3100);
+        assertEquals(Kind.PRESET,m.next(deploy(),4400).kind);m.complete(true,4500);
+        assertEquals(Kind.DEPLOY,m.next(deploy(0),5300).kind);m.complete(true,5400);
+        return m;
+    }
+    @Test public void missingVerificationPageDoesNotStopOrReplayTheSend(){
+        MarchFlow m=afterFollowTap();
+        for(int t=6700;t<70000;t+=1000){
+            BearFlow.Decision d=m.next(new BearFlow.Frame(),t);
+            assertEquals(Kind.WAIT,d.kind);
+            if(t>15000)assertTrue(d.message.contains("自动复查"));
+            assertTrue(m.running);assertFalse(m.pending());assertEquals(0,m.submitted);
+        }
+        assertEquals(1,m.nextPreset);
+        assertEquals(Kind.WAIT,m.next(list(),71000).kind);
+        assertEquals(MarchFlow.Phase.RETURN_MAP,m.phase);
+        assertEquals(Kind.BACK,m.next(list(),72000).kind);m.complete(true,72100);
+        assertEquals(Kind.WAIT,m.next(map(6),73000).kind);
+        assertEquals(Kind.WAIT,m.next(map(6),74000).kind);
+        assertEquals(Kind.WAIT,m.next(map(5),75000).kind);
+        assertEquals(Kind.NAVIGATE,m.next(map(5),76000).kind);
+    }
+    @Test public void unknownAfterTapStillObeysDeadlineAndManualPause(){
+        MarchFlow m=afterFollowTap();
+        m.suspend(18000,false);
+        assertEquals(Kind.WAIT,m.next(list(),21000).kind);assertFalse(m.running);
+        m.resume(25000);
+        assertEquals(Kind.WAIT,m.next(new BearFlow.Frame(),51000).kind);
+        assertEquals(Kind.PAUSE,m.next(list(),1801000).kind);
+        assertFalse(m.running);
+    }
+    @Test public void leaderObservationSurvivesLongUnknownPageWithoutSecondSend(){
+        MarchFlow m=proactive(true);openRallyDialog(m);
+        assertEquals(Kind.NAVIGATE,m.next(rallyDialog(),3800).kind);m.complete(true,3900);
+        assertEquals(Kind.PRESET,m.next(deploy(1),4900).kind);m.complete(true,5000);
+        assertEquals(Kind.DEPLOY,m.next(deploy(1),6000).kind);m.complete(true,6100);
+        for(int t=7100;t<35000;t+=1000){
+            assertEquals(Kind.WAIT,m.next(new BearFlow.Frame(),t).kind);
+            assertEquals(0,m.submitted);assertTrue(m.running);
+        }
+        BearFlow.Frame busy=map(3);busy.specialMarch=SpecialMarchState.Visibility.PRESENT;
+        assertEquals(Kind.WAIT,m.next(busy,36000).kind);assertEquals(1,m.submitted);
+        assertEquals(MarchFlow.Phase.MAP,m.phase);
+        assertEquals(Kind.WAIT,m.next(busy,37000).kind);
+        assertEquals(Kind.NAVIGATE,m.next(busy,38000).kind);
+        assertFalse(m.enabled[1]);
+    }
+    @Test public void bannerPreemptsGreenPlusesAndNeverProvesDeployment(){
+        for(int stage=0;stage<4;stage++){
+            MarchFlow m=flow();enter(m,3);
+            if(stage>0){assertEquals(Kind.JOIN,m.next(list(),3000).kind);m.complete(true,3100);}
+            if(stage>1){assertEquals(Kind.PRESET,m.next(deploy(),4400).kind);m.complete(true,4500);}
+            if(stage>2){assertEquals(Kind.DEPLOY,m.next(deploy(0),5300).kind);m.complete(true,5400);}
+            BearFlow.Frame notice=list();notice.rallyBanner=true;
+            assertEquals(Kind.WAIT,m.next(notice,6800).kind);assertFalse(m.pending());
+            assertEquals(MarchFlow.Phase.RETURN_MAP,m.phase);assertEquals(0,m.submitted);
+            assertEquals(Kind.BACK,m.next(notice,7400).kind);m.complete(true,7500);
+            assertEquals(Kind.WAIT,m.next(map(6),8300).kind);
+            assertEquals(Kind.WAIT,m.next(map(6),9100).kind);
+            assertEquals(Kind.WAIT,m.next(map(5),10500).kind);
+            assertEquals(Kind.NAVIGATE,m.next(map(5),11200).kind);
+        }
+    }
+    @Test public void zoomedOutMapRequiresTwoFreshSlotReadingsAfterReturn(){
+        MarchFlow m=flow();
+        assertEquals(Kind.WAIT,m.next(map(5),1200).kind);
+        for(int t=2000;t<=82000;t+=2000){
+            assertEquals(Kind.WAIT,m.next(new BearFlow.Frame(),t).kind);
+            assertTrue(m.running);assertFalse(m.pending());
+        }
+        assertEquals(Kind.WAIT,m.next(map(5),83000).kind);
+        assertEquals(Kind.NAVIGATE,m.next(map(5),84000).kind);
+    }
+    @Test public void delayedReturnCanOnlyResumeOnTheMapAfterNavigationExpires(){
+        MarchFlow m=afterFollowTap();
+        assertEquals(Kind.WAIT,m.next(list(),18000).kind);
+        assertEquals(Kind.WAIT,m.next(new BearFlow.Frame(),41000).kind);
+        assertEquals(Kind.WAIT,m.next(list(),42000).kind);assertFalse(m.pending());
+        assertEquals(Kind.WAIT,m.next(map(6),47000).kind);
+        assertEquals(MarchFlow.Phase.MAP,m.phase);
+    }
     @Test public void captureRateLimitsAreBoundedAndNeverAuthorizeActions(){
         MarchFlow f=flow();
         assertEquals(500,f.captureBackoff());
