@@ -1,16 +1,20 @@
 package cn.local.winterbear;
 
 import android.content.Context;
+import android.content.res.ColorStateList;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.LinearLayout;
+import android.widget.TextView;
 
 /** Formation roles shared by the settings page and the task chooser. */
 final class BearTeamPicker extends LinearLayout {
     private final Config config;
     private final boolean saveImmediately;
     private final PresetPicker presets;
-    private final Button leaderButton, followOnly;
-    private int leader;
+    private final Button leaderButton;
+    private final TextView tip;
+    private int leader, preferredLeader;
     private boolean picking;
     private final Runnable onLeaderChanged;
 
@@ -21,15 +25,28 @@ final class BearTeamPicker extends LinearLayout {
         this.onLeaderChanged = onLeaderChanged;
         setOrientation(VERTICAL);
         int mask = config.presetSelection();
+        preferredLeader = config.rallyTeam();
+        if (preferredLeader < 1 || preferredLeader > PresetOrder.COUNT) preferredLeader = 1;
         if (config.activeRally() && PresetOrder.containsTeam(mask, config.rallyTeam())) {
             leader = config.rallyTeam();
         }
+        CheckBox active = new CheckBox(context);
+        active.setText("主动出征");
+        active.setTextSize(18);
+        active.setTextColor(Ui.TEXT);
+        active.setButtonTintList(ColorStateList.valueOf(Ui.ACCENT));
+        active.setMinHeight(Ui.dp(context, 48));
+        active.setChecked(leader != 0);
+        addView(active, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+        tip = Ui.text(context, "", 14, Ui.MUTED);
+        addView(tip);
         leaderButton = Ui.button(context, this, "", false, () -> setPicking(!picking));
         presets = new PresetPicker(context, mask, selected -> saveRole());
+        presets.setPadding(0,Ui.dp(context,10),0,0);
         // Older active-only configurations may still have unused follow boxes checked.
         presets.showFollowers(leader != 0 && !config.rallyParallel() ? 0 : mask, leader);
         addView(presets);
-        followOnly = Ui.button(context, this, "取消主动发起，只跟车", false, () -> choose(0));
+        active.setOnCheckedChangeListener((button, checked) -> choose(checked ? preferredLeader : 0));
         update();
     }
 
@@ -42,6 +59,7 @@ final class BearTeamPicker extends LinearLayout {
 
     private void choose(int team) {
         int selected = PresetOrder.changeLeader(presets.selection(), leader, team);
+        if (team != 0) preferredLeader = team;
         leader = team;
         presets.showFollowers(selected, leader);
         setPicking(false);
@@ -60,9 +78,11 @@ final class BearTeamPicker extends LinearLayout {
     }
 
     private void update() {
-        leaderButton.setText(picking ? "点下方编队指定主动队（点此取消）"
-                : leader == 0 ? "主动发起：选编队（当前只跟车）" : "主动发起：第 " + leader + " 队（点此更换）");
-        followOnly.setVisibility(leader == 0 ? GONE : VISIBLE);
+        tip.setText(leader == 0 ? "只跟车。勾选后会自动寻找变异巨熊并发起集结。"
+                : "让白熊和脚下围栏出现在野外地图上，停稳后自动识别。点「清空」可只发起集结。");
+        leaderButton.setVisibility(leader == 0 ? GONE : VISIBLE);
+        if (leader != 0) leaderButton.setText(picking ? "点下方编队指定主动队（点此取消）"
+                : "第 " + leader + " 队发起集结 · 更换");
     }
 
     private void saveRole() {

@@ -2,11 +2,17 @@
 
 JDK 17、Gradle 8.9、Android SDK 35 extension 15、Build Tools 35.0.0。设置 JAVA_HOME 与 ANDROID_HOME，或在不提交的 local.properties 中配置 sdk.dir。
 
-构建：`gradlew.bat :app:testEngine :app:assembleRelease :app:lintRelease`。
+### 2.1.31 主动出征和跟车
 
-全部验证通过后，将 app/build/outputs/apk/release/app-release.apk 复制到上一级，命名为 无尽冬日助手-2.1.29.apk。
+用 `gradlew.bat -PparallelInstall :app:testEngine :app:assembleRelease :app:lintRelease` 构建共存版。包名为 `cn.local.winterbear.parallel`，入口和无障碍服务均带版本号。省略 `-PparallelInstall` 会使用原包名 `cn.local.winterbear`。本工程默认用本机 Android 调试证书签署 release 构建，原包覆盖安装需要同一签名密钥。
 
-检查成品使用 `python tools/verify_android_package.py ../无尽冬日助手-2.1.29.apk --version 2.1.29`。另用 Android Build Tools 的 `apksigner verify --print-certs` 与 `zipalign -c -P 16 -v 4` 校验签名及对齐。任何回归或成品校验失败均应停止交付。此脚本的素材和文案检查不能替代流程回归或手机实测。
+检查 `app/build/outputs/apk/release/app-release.apk`，使用 `python tools/verify_android_package.py app/build/outputs/apk/release/app-release.apk --version 2.1.31`。另用 Android Build Tools 的 `apksigner verify --print-certs` 与 `zipalign -c -P 16 -v 4` 校验签名和对齐。通过后再复制到上一级，命名为 `无尽冬日助手-2.1.31-共存版.apk`。
+
+勾选「主动出征」会预留一支编队。只有点「打开游戏并开始」才会请求启动已绑定的游戏，点「试识别」只预览。启动过程先核对前台应用和两张新地图截图，之后才允许按任务执行。游戏内「切换 → 打熊」沿用原来点「开始」后才保存的方式。
+
+桌面回放仍可使用下方的 `BearSessionReplayCheck` 与 `RallyBannerReplayCheck`。另给 `FollowClockCheck` 依次传入 OpenCV 动态库和 assets 目录，即可在没有录屏的情况下验证 0–9 秒、10–19 秒和 60–69 秒的倒计时，以及识别耗时对跟车的影响。
+
+安卓测试构建可用 `-PparallelInstall -PemulatorTest :app:assembleDebug :app:assembleDebugAndroidTest`，其中 `-PemulatorTest` 仅用于 x86_64 模拟器。在空白模拟器安装调试包和测试包，将外部抽帧放在调试包 `cn.local.winterbear.parallel` 的 `files/runtime-regression`，再执行 `adb shell am instrument -w -e bearFollow true cn.local.winterbear.parallel.test/cn.local.winterbear.RuntimeRegression`。抽帧列表见 `BearFollowRuntimeCheck`。该测试使用独立的测试配置和模拟触控回调。
 
 ### 2.1.29 白熊卡片与出征后复查
 

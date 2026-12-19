@@ -14,6 +14,12 @@ def verify(apk: Path, version: str) -> dict:
         dex = [archive.read(name) for name in archive.namelist() if name.endswith('.dex')]
         resources = archive.read('resources.arsc')
         names=archive.namelist()
+        if tuple(map(int,version.split('.'))) >= (2,1,31):
+            for marker in ('主动出征', '打开游戏并开始', '等待已连接的游戏', '本页暂无可跟车队伍'):
+                if not any(marker.encode('utf-8') in blob for blob in dex):
+                    raise ValueError('Missing rally or follow control: ' + marker)
+            if any('取消主动发起，只跟车'.encode('utf-8') in blob for blob in dex):
+                raise ValueError('Outdated rally selector still present')
         if tuple(map(int,version.split('.'))) >= (2,1,27):
             features=archive.read('assets/reference/trap_features.bin')
             if features[:4]!=b'TB1\x05' or len(features)!=11127:

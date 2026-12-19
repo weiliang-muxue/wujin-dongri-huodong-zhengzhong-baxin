@@ -3,7 +3,9 @@ package cn.local.winterbear;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
+import android.content.IntentSender;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -22,6 +24,8 @@ import android.widget.Toast;
 public final class MainActivity extends Activity {
     private Config config;
     private TextView status;
+    private TextView launchHint;
+    private Button launchButton;
     private boolean checkingOcr,advancedOpen,lastServiceState;
     private BearPresetPicker presets;
     private ScrollView page;
@@ -30,7 +34,7 @@ public final class MainActivity extends Activity {
         BearService service=BearService.current();
         boolean active=service!=null;
         if(lastServiceState!=active){render();lastServiceState=active;}
-        if(status!=null)status.setText(service==null?"服务尚未开启，请完成第 1 步":service.status());
+        if(status!=null)status.setText(service==null?"请开启「"+getString(R.string.launcher_name)+"」的无障碍服务":service.status());
         handler.postDelayed(this,1000);
     }};
     @Override public void onCreate(Bundle state){super.onCreate(state);config=new Config(this);}
@@ -57,17 +61,22 @@ public final class MainActivity extends Activity {
         LinearLayout live=Ui.card(this,content,connected?"准备好了":"首次准备",null);
         status=Ui.text(this,serviceOn?BearService.current().status():"先允许助手读取画面和点击",15,Ui.ACCENT);
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);live.addView(status);
+        launchButton=null;
         if(!serviceOn){Ui.button(this,live,"开启权限",true,this::openAccessibility);}
         else if(!connected){
-            note(live,"打开游戏的野外地图，点悬浮窗「连接游戏」。");
+            note(live,"首次使用先打开游戏的野外地图，点悬浮窗「连接」。");
             Ui.button(this,live,"去连接游戏",true,this::connectMap);
         }else{
-            note(live,"打开游戏地图，点悬浮窗「开始打熊」。");
-            Ui.button(this,live,"去游戏打熊",true,()->chooseMode(false));
+            launchHint=Ui.text(this,"",15,Ui.MUTED);
+            launchHint.setPadding(0,Ui.dp(this,8),0,Ui.dp(this,8));
+            live.addView(launchHint);
+            launchButton=Ui.button(this,live,"",true,()->chooseMode(false));
             Ui.button(this,live,"试识别",false,()->chooseMode(true));
         }
         LinearLayout settings=Ui.card(this,content,"本次任务",null);
         presets=new BearPresetPicker(this,config,true);
+        presets.onRoleChanged(this::updateLaunch);
+        updateLaunch();
         settings.addView(presets);
         Ui.button(this,settings,"本次时长  "+config.minutes()+" 分钟",false,()->number("本次运行分钟数（1–30）","minutes",config.minutes(),1,30));
         LinearLayout advanced=Ui.card(this,content,"高级设置与排查","只有自动连接失败、画面错位或数字读不清时才需要。");
@@ -102,7 +111,34 @@ public final class MainActivity extends Activity {
     private void sampleButton(LinearLayout parent,String mode,String label,int slot){Ui.button(this,parent,"手动取样："+label,false,()->calibrate(mode,slot));}
     private void message(String title,String text){new AlertDialog.Builder(this).setTitle(title).setMessage(text).setPositiveButton("知道了",null).show();}
     private BearService service(){BearService svc=BearService.current();if(svc==null)openAccessibility();return svc;}
-    private void connectMap(){BearService svc=service();if(svc==null)return;svc.prepareCapture("auto_map",0);moveTaskToBack(true);toast("打开真实游戏的野外地图，再点悬浮窗“连接游戏”");}
+    private void connectMap(){BearService svc=service();if(svc==null)return;svc.prepareCapture("auto_map",0);moveTaskToBack(true);toast("打开游戏的野外地图，再点悬浮窗「连接」");}
+    private void updateLaunch(){
+        if(launchButton==null)return;
+        boolean active=config.activeRally();
+        launchButton.setText(active?"打开游戏并开始":"去游戏打熊");
+        launchHint.setText(active?"进入野外地图后，自动找变异巨熊，由第 "+config.rallyTeam()+" 队发起集结。"
+                :"打开野外地图，点悬浮窗「开始」自动跟车。");
+    }
+    private void openBoundGame(){
+        String target=config.target();
+        // Relaunching a Mini Program's host may take the player back to its home screen.
+        if(!target.equals("com.tencent.mm")&&LiveMapCheck.eligible(target,getPackageName())){
+            try{
+                if(Build.VERSION.SDK_INT>=33){
+                    startIntentSender(getPackageManager().getLaunchIntentSenderForPackage(target),null,0,0,0);
+                }else{
+                    Intent launch=getPackageManager().getLaunchIntentForPackage(target);
+                    if(launch==null)launch=new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(target);
+                    startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                }
+                return;
+            }catch(IntentSender.SendIntentException|android.content.ActivityNotFoundException|SecurityException unavailable){
+                // A non-launchable client is still usable from its existing task.
+            }
+        }
+        moveTaskToBack(true);
+        toast("请进入已连接的游戏，显示野外地图后自动识别");
+    }
     private void calibrate(String mode,int slot){BearService svc=service();if(svc==null)return;svc.prepareCapture(mode,slot);moveTaskToBack(true);}
     private void chooseMode(boolean dry){
         if(!presets.validateForStart())return;
@@ -118,6 +154,11 @@ public final class MainActivity extends Activity {
                     }).show();return;
             }
         }
+        if(config.activeRally()){
+            svc.openRallyGame(dry);
+            openBoundGame();
+            return;
+        }
         svc.prepareRun(dry);moveTaskToBack(true);
         toast(dry?"回游戏地图，点“试识别”":"回游戏地图，点“开始打熊”");
     }
@@ -131,8 +172,8 @@ public final class MainActivity extends Activity {
         String[] titles={"第一次怎么用 / 地图为什么只需一步","以后每次怎么开打","行军数、红色 X、绿色＋有什么区别","无法识别 / 手动取样","无障碍打不开 / 受限设置","样本测试为什么不用打开游戏"};
         new AlertDialog.Builder(this).setTitle("使用说明与常见问题").setItems(titles,(d,which)->{
             switch(which){
-                case 0:message(titles[which],"① 手动开启无障碍服务。\n② 点“连接游戏地图”，打开真实野外地图，点悬浮窗“连接游戏”。没有行军栏也可以连接，无需手动展开。\n③ 固定的“等级1 变异巨熊”、绿色＋和前六个预设位置会自动载入，正常情况不用手动取样。\n\n选择“去游戏打熊”，回地图点开始。出征后继续留在列表加入下一队；本批空位用完、全部预设暂不可用或信息过期时才回地图。");break;
-                case 1:message(titles[which],"先在游戏里保存要用的编队，把旗帜栏滑到最左端。只跟车默认第 1–6 队。\n\n需要主动发起时，点「主动发起」选第 1 队，默认第 2–7 队跟车。点「前6」恢复六支跟车队，点「清空」只留主动队。\n\n在野外地图上让白熊和脚下围栏露出来，位置不限。松手后点「开始」。也可先点「试识别」，看到「已找到白熊」再运行。任务运行中如需手动拖图，请先暂停。");break;
+                case 0:message(titles[which],"① 开启「"+getString(R.string.launcher_name)+"」的无障碍服务。\n② 点「去连接游戏」，打开野外地图，再点悬浮窗「连接」。没有行军栏也可以连接。\n③ 只跟车时点「开始」。想自己发起集结时，在「切换 → 打熊」勾选「主动出征」，再点「开始」。\n\n出征后会留在列表加入下一队，空位用完或信息过期时回地图复查。");break;
+                case 1:message(titles[which],"先在游戏里保存编队，把旗帜栏滑到最左端。默认第 1–6 队只跟车。\n\n勾选「主动出征」，首次默认第 1 队发起，第 2–7 队跟车。点「更换」可改主动队，点「清空」只留主动队。\n\n点「打开游戏并开始」，在野外地图露出白熊和脚下围栏。小程序请手动切回游戏。助手会核对地图并自动识别目标，等候超过 1 分钟可点悬浮窗「开始」。\n\n也可先点「试识别」查看识别结果。运行时如需手动拖图，请先暂停。");break;
                 case 2:message(titles[which],"行军 x/N：自己的普通行军数量，N 是账号已解锁的队列数（常见 6，也可能是 5 等）。x 小于 N 表示还有位置，x 等于 N 表示已满。分母按画面实际读取，不再固定为 6。\n红色 X：进入联盟集结列表的快捷入口，它本身不能证明有空队列。\n绿色＋：这一行别人的巨熊集结可以尝试加入，灰色或满队跳过。\n\n同一张地图截图可以同时找行军数和红色入口。进入列表、选编队和出征后，助手会继续自动截取新画面，不需要你逐张截图。\n\n自己的预设按选中的编号轮换。行军数只说明总空位，不能保证某个预设的英雄已返回。");break;
                 case 3:message(titles[which],"连接失败：确认是真实野外地图，不要停在相册或截图预览。正常情况不需要展开左侧队列。\n\n地图标记不匹配时，才需要在有行军栏的画面手动框选“行军”和完整 x/N。\n\n主动发起找不到白熊时，请等行军队伍和特效散开，让白熊和围栏露出来。跟车列表识别不到巨熊时，可在高级设置补录巨熊固定标记和绿色＋。预设位置不匹配时补录对应旗帜。内置布局会按本机屏幕适配；手动取样按原位置保留。\n\n已知的“士兵超出出征上限”提示会关闭后返回列表，重新点绿色＋。集结倒计时不足 10 秒或读不清会跳过；选编队时不足 10 秒会返回。出现“没时间了”提示会点取消、返回列表换队。集结满员、发车或进入详情会返回列表换队；未知弹窗不会乱点。\n\n“已提交”表示点出征后回到了列表，不保证服务器已经上车成功；不会再要求地图数字必须净增加。");break;
                 case 4:permissionHelp();break;

@@ -18,6 +18,21 @@ public class LiveMapCheckTest {
         assertFalse(read(check,"game.app",1080,5,3000));
         assertTrue(read(check,"game.app",1080,5,3550));
     }
+    @Test public void launchWaitsForTheBoundPackageAndCancelsOnExit(){
+        LiveMapCheck.Launch launch=new LiveMapCheck.Launch("game",1000);
+        assertEquals(LiveMapCheck.Launch.Step.WAIT,launch.next("game","assistant",true,1200));
+        assertEquals(LiveMapCheck.Launch.Step.WAIT,launch.next("game","unrelated",true,1800));
+        assertEquals(LiveMapCheck.Launch.Step.READ,launch.next("game","game",true,2600));
+        assertEquals(LiveMapCheck.Launch.Step.READ,launch.next("game","game",true,3300));
+        assertEquals(LiveMapCheck.Launch.Step.CANCEL,launch.next("game","other",true,3400));
+    }
+    @Test public void launchIsBoundToOneTargetAndHasALimit(){
+        LiveMapCheck.Launch launch=new LiveMapCheck.Launch("game",1000);
+        assertEquals(LiveMapCheck.Launch.Step.CANCEL,launch.next("other","other",true,1200));
+        assertEquals(LiveMapCheck.Launch.Step.CANCEL,launch.next("game","game",false,2000));
+        assertEquals(LiveMapCheck.Launch.Step.CANCEL,launch.next("game","game",true,61000));
+        assertEquals(LiveMapCheck.Launch.Step.CANCEL,new LiveMapCheck.Launch("",0).next("","",true,100));
+    }
     @Test public void sameNumberWithDifferentCapacityNeedsAnotherFrame(){
         LiveMapCheck c=new LiveMapCheck();
         assertFalse(c.accept("game",1080,2400,true,2,5,false,1000,1100));

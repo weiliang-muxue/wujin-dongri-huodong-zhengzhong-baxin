@@ -48,6 +48,21 @@ final class CountdownDigits {
             if(value>=0&&value!=candidate)return -1;
             value=candidate;
         }
+        if(confirmed)return value;
+        // On compressed list clocks the strokes can separate only between
+        // the usual thresholds. Require three complete matching readings.
+        // Near departure retain the wider original contrast requirement.
+        for(int t=175;t<210;t+=10){
+            int mid=read(gray,width,height,false,t);
+            if(mid<0)continue;
+            if(value>=0&&value!=mid)return -1;
+            value=mid;
+            if(mid<60)continue;
+            int low=read(gray,width,height,false,t-1);
+            int high=read(gray,width,height,false,t+1);
+            if((low>=0&&low!=mid)||(high>=0&&high!=mid))return -1;
+            if(low==mid&&high==mid)confirmed=true;
+        }
         return confirmed?value:-1;
     }
     int readSmall(byte[] gray,int width,int height){

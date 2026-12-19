@@ -2,7 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove" />
-    <application android:allowBackup="false" android:dataExtractionRules="@xml/backup_rules" android:label="@string/app_name"
+    <application android:allowBackup="false" android:dataExtractionRules="@xml/backup_rules" android:label="@string/launcher_name"
         android:icon="@drawable/ic_app" android:theme="@style/AppTheme" android:supportsRtl="true">
         <activity android:name=".MainActivity" android:exported="false" />
         <activity android:name=".HuntActivity" android:exported="false" />
@@ -15,7 +15,7 @@
             </intent-filter>
         </activity>
         <service android:name=".BearService" android:exported="true"
-            android:label="无尽冬日助手" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            android:label="@string/launcher_name" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter><action android:name="android.accessibilityservice.AccessibilityService" /></intent-filter>
             <meta-data android:name="android.accessibilityservice" android:resource="@xml/accessibility_service" />
         </service>

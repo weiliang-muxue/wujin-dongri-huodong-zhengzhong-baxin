@@ -14,7 +14,12 @@ import org.junit.runner.notification.Failure;
 /** Runs the same flow tests on Android ART, plus real OpenCV / bundled ML Kit on private fixtures.
  * No gestures, accessibility changes, game launches, or network calls are made. */
 public final class RuntimeRegression extends Instrumentation {
-    @Override public void onCreate(Bundle arguments){super.onCreate(arguments);start();}
+    private boolean followReplay;
+    @Override public void onCreate(Bundle arguments){
+        super.onCreate(arguments);
+        followReplay=arguments!=null&&"true".equals(arguments.getString("bearFollow"));
+        start();
+    }
     private static void require(boolean ok,String message){if(!ok)throw new AssertionError(message);}
     private void report(String message){Bundle status=new Bundle();status.putString("stream",message+"\n");sendStatus(0,status);}
     @Override public void onStart(){
@@ -36,6 +41,20 @@ public final class RuntimeRegression extends Instrumentation {
 
             File fixtures=new File(getTargetContext().getFilesDir(),"runtime-regression");
             Config config=Config.referenceProbe(getTargetContext());
+            if(followReplay){
+                java.util.concurrent.FutureTask<Void> picker=new java.util.concurrent.FutureTask<>(()->{
+                    android.content.Context ui=new android.view.ContextThemeWrapper(getTargetContext(),android.R.style.Theme_Material);
+                    for(int dp:new int[]{280,320,360})OverlayUiRuntimeCheck.checkBearPicker(ui,ui.getCacheDir(),Ui.dp(ui,dp));
+                    return null;
+                });
+                runOnMainSync(picker);
+                picker.get();
+                report("PASS: active rally checkbox, leader and followers, saved settings, overlay draft.");
+                BearFollowRuntimeCheck.run(config,fixtures,this::report);
+                output.putString("stream","PASS: Android bear follow replay, simulated gestures.\n");
+                finish(Activity.RESULT_OK,output);
+                return;
+            }
             int[] seconds={-1,170,250,270,315,358,411,691,718,751,771,780,816,820};
             try(Matcher matcher=new Matcher(config)){
                 for(int second:seconds){

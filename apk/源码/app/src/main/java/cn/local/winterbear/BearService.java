@@ -77,6 +77,7 @@ public final class BearService extends AccessibilityService {
     private int captureSlot,generation,captureId;
     private boolean capturing,destroyed,checkingMap,manualMapFallback;
     private boolean startAfterMapCheck;
+    private LiveMapCheck.Launch rallyLaunch;
     private int mapNavigationSteps;
     private final LiveMapCheck previewCheck=new LiveMapCheck();
     private Bitmap selectionBitmap;
@@ -122,6 +123,7 @@ public final class BearService extends AccessibilityService {
         return ForegroundProbe.read(this);
     }
     void pause(String reason) {
+        if(rallyLaunch!=null){rallyLaunch=null;startAfterMapCheck=false;}
         expiredObservation=null;
         flow.suspend(SystemClock.elapsedRealtime(),gestureGate.inFlight());
         generation++;captureId++;capturing=false;checkingMap=false;previewCheck.reset();gestureGate.cancel();worker.cancel();main.removeCallbacks(tick);setStatus(reason);
@@ -371,6 +373,19 @@ public final class BearService extends AccessibilityService {
         flow.stop();
         captureMode="";manualMapFallback=false;config.p.edit().putBoolean("dry",dry).apply();showBubble();updateControls();
     }
+    /** Invoked only by the explicit open-and-start action, never by changing a checkbox. */
+    void openRallyGame(boolean dry){
+        if(!config.activeRally()||!config.mapVerified()||!LiveMapCheck.eligible(config.target(),getPackageName()))return;
+        prepareRun(dry);
+        activateBear();
+        rallyLaunch=new LiveMapCheck.Launch(config.target(),SystemClock.elapsedRealtime());
+        checkingMap=true;
+        mapNavigationSteps=0;
+        setStatus("等待已连接的游戏 · 请进入野外地图");
+        final int token=generation;
+        final String app=config.target();
+        main.postDelayed(()->readMapFrame(token,app,new LiveMapCheck(),0),450);
+    }
     private String captureLabel(String mode,int slot){
         return Config.captureLabel(mode,slot);
     }
@@ -405,13 +420,24 @@ public final class BearService extends AccessibilityService {
     }
     private void readMapFrame(int token,String app,LiveMapCheck check,int attempt){
         if(token!=generation||!checkingMap||destroyed)return;
+        if(rallyLaunch!=null){
+            switch(rallyLaunch.next(config.target(),activePackage(),interactive(),SystemClock.elapsedRealtime())){
+                case WAIT:
+                    main.postDelayed(()->readMapFrame(token,app,check,attempt),500);
+                    return;
+                case CANCEL:
+                    finishMapCheck("未能确认游戏地图 · 请回野外地图后手动开始",false);
+                    return;
+                case READ:break;
+            }
+        }
         if(!interactive()||!activePackage().equals(app)){finishMapCheck("游戏已切到后台，请回地图后重试",false);return;}
         if(!prepareAnalysisOverlay()){if(checkingMap)main.postDelayed(()->readMapFrame(token,app,check,attempt),250);return;}
         final long frameRevision=overlayRevision;
         final long capturedAt=SystemClock.elapsedRealtime();
         // A different client must prove its map before receiving even a Back gesture.
         final boolean changingClient=LiveMapCheck.crossClient(config.target(),app);
-        final boolean returnToMap=startAfterMapCheck && !changingClient;
+        final boolean returnToMap=startAfterMapCheck && !changingClient && rallyLaunch==null;
         screenshot(bitmap->{
             if(token!=generation||!checkingMap||destroyed){bitmap.recycle();return;}
             final int w=bitmap.getWidth(),h=bitmap.getHeight();
@@ -437,6 +463,9 @@ public final class BearService extends AccessibilityService {
                     if(!BearOverlayGuard.current(frameRevision,overlayRevision,dragging)){main.postDelayed(()->readMapFrame(token,app,check,attempt),250);return;}
                     if(!interactive()||!activePackage().equals(app)){finishMapCheck("游戏已切到后台，请回地图后重试",false);return;}
                     if(error!=null){finishMapCheck(error,true);return;}
+                    if(rallyLaunch!=null&&rallyLaunch.next(config.target(),app,true,SystemClock.elapsedRealtime())!=LiveMapCheck.Launch.Step.READ){
+                        finishMapCheck("等待地图超时 · 请回野外地图后手动开始",false);return;
+                    }
                     if(result.navigationBack){
                         returnForMapCheck(result,w,h,token,app,check,attempt,capturedAt);return;
                     }
@@ -450,12 +479,19 @@ public final class BearService extends AccessibilityService {
                             checkingMap=false;manualMapFallback=false;
                             if ("auto_map".equals(captureMode)) config.p.edit().putBoolean("dry",false).apply();
                             captureMode="";
-                            setStatus(result.marchHidden?"已连接真实地图 · 未显示行军栏，运行时可直接尝试加入":"已连接游戏 · 实际读到 "+MarchCount.format(result.marchUsed,result.marchCapacity)+"，可开始跟车");
-                            if(startAfterMapCheck){
+                            setStatus(config.activeRally()?"地图已确认 · 请保持白熊和围栏可见":
+                                    result.marchHidden?"已连接真实地图 · 未显示行军栏，运行时可直接尝试加入":"已连接游戏 · 实际读到 "+MarchCount.format(result.marchUsed,result.marchCapacity)+"，可开始跟车");
+                            if(startAfterMapCheck||rallyLaunch!=null){
+                                rallyLaunch=null;
                                 startAfterMapCheck=false;
                                 main.postDelayed(()->{if(token==generation&&!destroyed)start(app);},250);
                             }
                         }catch(Exception e){finishMapCheck("保存连接失败，请重试或手动取样",true);}
+                        return;
+                    }
+                    if(rallyLaunch!=null){
+                        setStatus(result.map?"正在复核野外地图和行军栏":"进入野外地图后自动寻找变异巨熊");
+                        main.postDelayed(()->readMapFrame(token,app,check,attempt+1),result.map?550:1100);
                         return;
                     }
                     if(attempt>=3){
@@ -469,7 +505,7 @@ public final class BearService extends AccessibilityService {
             },bitmap::recycle);
         },false,()->main.postDelayed(()->readMapFrame(token,app,check,attempt),250));
     }
-    private void finishMapCheck(String message,boolean manual){checkingMap=false;startAfterMapCheck=false;manualMapFallback=manual;setStatus(message);}
+    private void finishMapCheck(String message,boolean manual){checkingMap=false;startAfterMapCheck=false;rallyLaunch=null;manualMapFallback=manual;setStatus(message);}
     private void returnForMapCheck(BearFlow.Frame frame,int w,int h,int token,String app,LiveMapCheck check,int attempt,long capturedAt){
         if(SystemClock.elapsedRealtime()-capturedAt>4000){
             if(attempt>=3){finishMapCheck("返回页面识别超时，请回野外后点连接",false);return;}
@@ -562,7 +598,8 @@ public final class BearService extends AccessibilityService {
         final int token=generation;final Matcher current=matcher;final long snapshotTime=SystemClock.elapsedRealtime();
         final MarchFlow.Phase phase=flow.phase;
         final int clockCount=flow.queueClockCount();
-        final Matcher.Scan scan=flow.needsMapEntry()?Matcher.Scan.FULL:Matcher.Scan.NO_ENTRY;
+        final Matcher.Scan scan=!flow.needsMapEntry()?Matcher.Scan.NO_ENTRY:
+                flow.preferAlliance()?Matcher.Scan.ALLIANCE_FIRST:Matcher.Scan.FULL;
         final BearFlow.Frame hint=expiredObservation;expiredObservation=null;
         screenshot(bitmap->{
             if(token!=generation||!flow.running){bitmap.recycle();return;}

@@ -36,24 +36,41 @@ final class CountdownVision {
         // The digit reader itself rejects genuinely clipped or incomplete timers.
         if(right<=left||bottom<=top)return -1;
         Mat crop=gray.submat(new Rect(left,top,right-left,bottom-top));
-        try{
-            int value=readCrop(crop);
-            if(value>=0||crop.cols()>=160)return value;
-            // On a small display adjacent strokes can share one column. Only
-            // retry this timer, and require two independent scales to agree.
-            Mat scaled=new Mat();
-            try{
-                int confirmed=-1;
-                for(int width:new int[]{180,220}){
-                    Imgproc.resize(crop,scaled,new Size(width,Math.round(crop.rows()*width/(float)crop.cols())),0,0,Imgproc.INTER_LINEAR);
-                    int candidate=readCrop(scaled);
-                    if(candidate<0||confirmed>=0&&candidate!=confirmed)return -1;
-                    confirmed=candidate;
-                }
-                return confirmed;
-            }finally{scaled.release();}
-        }
+        try{return readTimer(crop);}
         finally{crop.release();}
+    }
+    int readTimer(Mat crop){
+        int value=readCrop(crop);
+        if(value>=0||crop.cols()<60||crop.rows()<15)return value;
+        Mat scaled=new Mat();
+        try{
+            int confirmed=-1,reads=0;
+            if(crop.cols()<160){
+                for(int width:new int[]{180,220}){
+                    int candidate=resampled(crop,scaled,width,Imgproc.INTER_LINEAR);
+                    if(candidate<0)continue;
+                    if(confirmed>=0&&candidate!=confirmed)return -1;
+                    confirmed=candidate;reads++;
+                }
+                if(reads==2)return confirmed;
+            }
+            // Video compression or screen scaling can join adjacent strokes.
+            // Retry the same crop, never mix digits or borrow another row.
+            // Additional matches are restricted to clocks well away from expiry.
+            int matches=0;
+            for(int width=170;width<=230;width+=10){
+                int candidate=resampled(crop,scaled,width,Imgproc.INTER_CUBIC);
+                if(candidate<0)continue;
+                if(candidate<60||(confirmed>=0&&confirmed!=candidate))return -1;
+                confirmed=candidate;matches++;
+            }
+            return matches>=2?confirmed:-1;
+        }finally{scaled.release();}
+    }
+    private int resampled(Mat crop,Mat scaled,int width,int method){
+        int height=Math.round(crop.rows()*width/(float)crop.cols());
+        Imgproc.resize(crop,scaled,new Size(width,height),0,0,method);
+        return readCrop(scaled);
     }
     private int readCrop(Mat crop){
         byte[] pixels=new byte[(int)crop.total()];

@@ -72,7 +72,7 @@ public final class PermissionActivity extends Activity {
                 if(connectingSince<0)connectingSince=SystemClock.elapsedRealtime();
                 message=SystemClock.elapsedRealtime()-connectingSince<5000?"无障碍已开启，正在等待系统连接。":"无障碍已开启，服务尚未连接。请在系统中关闭后重新开启助手。";
                 label="检查无障碍服务";break;
-            case DISABLED:message="请在系统中开启“无尽冬日助手”。";label="打开无障碍设置";break;
+            case DISABLED:message="请在系统中开启「"+getString(R.string.launcher_name)+"」。";label="打开无障碍设置";break;
             default:message="暂时无法读取服务状态，请到系统设置检查。";label="检查系统设置";break;
         }
         if(state==ServiceConnectionState.State.READY)routeError="";

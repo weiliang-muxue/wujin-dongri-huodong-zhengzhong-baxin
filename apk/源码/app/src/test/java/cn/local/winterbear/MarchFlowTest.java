@@ -4,6 +4,133 @@ import static org.junit.Assert.*;
 import static cn.local.winterbear.BearFlow.Kind;
 
 public class MarchFlowTest {
+    @Test public void failedShortcutNeedsNewCapacityPairBeforeAlternateRoute(){
+        MarchFlow f=flow();enter(f,4);
+        BearFlow.Frame both=map(5);
+        both.allianceX=800;both.allianceY=2300;
+        assertEquals(Kind.WAIT,f.next(both,2800).kind);
+        both.ageMillis=600;
+        assertEquals(Kind.WAIT,f.next(both,4900).kind);
+        assertEquals(MarchFlow.Phase.ENTER_LIST,f.phase);
+        both.ageMillis=0;
+        assertEquals(Kind.WAIT,f.next(both,5200).kind);
+        assertTrue(f.preferAlliance());
+        assertEquals(MarchFlow.Phase.MAP,f.phase);
+        assertEquals(Kind.WAIT,f.next(both,6100).kind);
+        BearFlow.Decision second=f.next(both,6800);
+        assertEquals(Kind.NAVIGATE,second.kind);assertEquals(800,second.x);
+        f.complete(true,6900);
+        BearFlow.Frame war=new BearFlow.Frame();war.warX=410;war.warY=720;
+        assertEquals(410,f.next(war,7800).x);f.complete(true,7900);
+        assertEquals(Kind.JOIN,f.next(list(),9100).kind);
+        assertFalse(f.preferAlliance());
+    }
+
+    @Test public void twoFailedEntriesWaitForManualListWithoutHammeringMap(){
+        MarchFlow f=flow();enter(f,4);
+        assertEquals(Kind.WAIT,f.next(map(4),5000).kind);
+        assertEquals(Kind.WAIT,f.next(map(4),5800).kind);
+        assertEquals(Kind.NAVIGATE,f.next(map(4),6500).kind);
+        f.complete(true,6600);
+        for(int t=10000;t<19000;t+=1100){
+            assertEquals(Kind.WAIT,f.next(map(4),t).kind);
+            assertTrue(f.running);assertFalse(f.pending());
+        }
+        assertEquals(Kind.JOIN,f.next(list(),20000).kind);
+    }
+
+    @Test public void entryNeverReusesFreeSlotsAfterMapIsFull(){
+        MarchFlow f=flow();enter(f,5);
+        assertEquals(Kind.WAIT,f.next(map(6),2600).kind);
+        assertEquals(MarchFlow.Phase.MAP,f.phase);
+        assertEquals(Kind.WAIT,f.next(map(6),3600).kind);
+        assertEquals(Kind.WAIT,f.next(map(6),4300).kind);
+        assertEquals(6,f.queueClockCount());
+    }
+
+    @Test public void changedCountNeedsTwoFreshReadsToReopenBlockedEntrance(){
+        MarchFlow f=flow();enter(f,5);
+        assertEquals(Kind.WAIT,f.next(map(5),5000).kind);
+        assertEquals(Kind.WAIT,f.next(map(5),5800).kind);
+        assertEquals(Kind.NAVIGATE,f.next(map(5),6500).kind);f.complete(true,6600);
+        assertEquals(Kind.WAIT,f.next(map(5),10000).kind);
+        assertEquals(Kind.WAIT,f.next(map(5),10800).kind);
+        assertEquals(Kind.WAIT,f.next(map(5),11500).kind);
+        assertEquals(Kind.WAIT,f.next(map(4),13200).kind);
+        assertEquals(Kind.WAIT,f.next(map(4),14100).kind);
+        assertEquals(Kind.NAVIGATE,f.next(map(4),14900).kind);
+    }
+
+    @Test public void lostListRecoversAfterLongOverlayWithoutSendingABlindGesture(){
+        MarchFlow f=flow();enter(f,3);
+        assertEquals(Kind.WAIT,f.next(noOpenSeats(),3000).kind);
+        for(int t=4000;t<=26000;t+=1000){
+            assertEquals(Kind.WAIT,f.next(new BearFlow.Frame(),t).kind);
+            assertTrue(f.running);assertFalse(f.pending());
+        }
+        assertEquals(Kind.JOIN,f.next(list(),27500).kind);
+        assertEquals(0,f.selectedPreset());
+    }
+
+    @Test public void unknownEntryCanRecoverWithoutAnotherStart(){
+        MarchFlow f=flow();enter(f,2);
+        for(int t=3000;t<30000;t+=1500){
+            assertEquals(Kind.WAIT,f.next(new BearFlow.Frame(),t).kind);
+            assertTrue(f.running);assertFalse(f.pending());
+        }
+        assertEquals(Kind.JOIN,f.next(list(),31000).kind);
+    }
+
+    private static BearFlow.Frame noOpenSeats(){
+        BearFlow.Frame page=list();page.rallyCards=true;page.rows.clear();
+        page.rows.add(new BearFlow.Row(0,920,810,false,100));
+        page.rows.add(new BearFlow.Row(1,920,1350,true,-1));
+        return page;
+    }
+    @Test public void twoBlockedCapturesPageEarlyButSameCaptureCannotScroll(){
+        MarchFlow f=flow();enter(f,3);
+        BearFlow.Frame page=noOpenSeats();
+        BearFlow.Decision first=f.next(page,3000);
+        assertEquals(Kind.WAIT,first.kind);assertTrue(first.retryMillis<800);
+        page.ageMillis=600;
+        assertEquals(Kind.WAIT,f.next(page,3600).kind);
+        page.ageMillis=0;
+        assertEquals(Kind.SCROLL,f.next(page,3800).kind);f.complete(true,4300);
+        assertEquals(Kind.WAIT,f.next(page,5100).kind);
+        assertEquals(Kind.JOIN,f.next(list(),5800).kind);
+        assertEquals(0,f.selectedPreset());
+    }
+
+    @Test public void obscuredListAndLoadingScreenBreakTheScrollPair(){
+        MarchFlow f=flow();enter(f,3);
+        assertEquals(Kind.WAIT,f.next(noOpenSeats(),3000).kind);
+        assertEquals(Kind.WAIT,f.next(new BearFlow.Frame(),3600).kind);
+        assertEquals(Kind.WAIT,f.next(noOpenSeats(),4300).kind);
+        BearFlow.Frame notice=list();notice.rallyBanner=true;
+        assertEquals(Kind.WAIT,f.next(notice,5000).kind);
+        assertEquals(MarchFlow.Phase.RETURN_MAP,f.phase);
+    }
+
+    @Test public void losingASeatMovesToAnotherRowWithoutSpendingThePreset(){
+        MarchFlow f=flow();enter(f,5);
+        assertEquals(Kind.JOIN,f.next(list(),3000).kind);f.complete(true,3100);
+        BearFlow.Frame other=list();other.rallyCards=true;
+        other.rows.add(new BearFlow.Row(1,910,1480,true,120));
+        assertEquals(Kind.WAIT,f.next(other,3950).kind);
+        assertEquals(Kind.WAIT,f.next(other,4750).kind);
+        assertEquals(MarchFlow.Phase.FIND,f.phase);
+        BearFlow.Decision retry=f.next(other,5100);
+        assertEquals(Kind.JOIN,retry.kind);assertEquals(1480,retry.y);
+        assertEquals(0,f.selectedPreset());assertEquals(0,f.submitted);
+    }
+
+    @Test public void delayedFormationStillUsesTheRequestedPreset(){
+        MarchFlow f=flow();enter(f,5);
+        assertEquals(Kind.JOIN,f.next(list(),3000).kind);f.complete(true,3100);
+        assertEquals(Kind.WAIT,f.next(noOpenSeats(),4000).kind);
+        assertEquals(Kind.PRESET,f.next(deploy(),4800).kind);
+    }
+
     private static MarchFlow afterFollowTap(){
         MarchFlow m=flow();enter(m,2);
         assertEquals(Kind.JOIN,m.next(list(),3000).kind);m.complete(true,3100);

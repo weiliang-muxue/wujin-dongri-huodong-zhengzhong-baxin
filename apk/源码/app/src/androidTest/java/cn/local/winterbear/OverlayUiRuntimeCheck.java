@@ -64,6 +64,70 @@ public final class OverlayUiRuntimeCheck {
         try(FileOutputStream output=new FileOutputStream(file)){bitmap.compress(Bitmap.CompressFormat.PNG,100,output);}
         bitmap.recycle();
     }
+    static void checkBearPicker(Context context,File output,int width){
+        Config roleConfig = new Config(CompatibilityRuntimeCheck.preferences(), output,
+                path -> { throw new java.io.FileNotFoundException(path); });
+        BearPresetPicker teams = new BearPresetPicker(context, roleConfig, true);
+        withoutElevation(teams);
+        String label = "主动出征";
+        android.widget.CheckBox active = (android.widget.CheckBox)text(teams,label);
+        layout(teams,width);
+        require(!active.isChecked() && active.getHeight()>=Ui.dp(context,48),"Check box should be off and easy to tap");
+        active.performClick();
+        require(roleConfig.activeRally() && roleConfig.rallyTeam()==1 && roleConfig.presetSelection()==127,
+                "Check once to lead with team 1 and follow with teams 2-7");
+        require(!text(teams,"1 · 主动").isEnabled(),"One team cannot take both roles");
+        BearPresetPicker restored = new BearPresetPicker(context,roleConfig,true);
+        require(((android.widget.CheckBox)text(restored,label)).isChecked(),"Saved leader lost");
+        text(teams,"第 1 队发起集结 · 更换").performClick();
+        text(teams, "第 2 队").performClick();
+        require(roleConfig.activeRally() && roleConfig.rallyTeam()==2 && roleConfig.presetSelection()==127,
+                "Selecting an already checked leader removed it");
+        require(roleConfig.rallyParallel() && !text(teams,"2 · 主动").isEnabled(),
+                "Leader was offered as a follower");
+        text(teams,"全选").performClick();
+        require(!((android.widget.CheckBox)text(teams,"2 · 主动")).isChecked(),
+                "Select all reused the leader");
+        text(teams,"前6").performClick();
+        text(teams,"第 2 队发起集结 · 更换").performClick();
+        text(teams,"第 12 队").performClick();
+        require(roleConfig.rallyParallel() && roleConfig.rallyTeam()==12 && roleConfig.presetSelection()==(63|2048),
+                "Unselected leader did not join the selected teams");
+        text(teams,"前6").performClick();
+        require(roleConfig.rallyParallel() && roleConfig.presetSelection()==(63|2048),
+                "Six followers should coexist with a separate leader");
+        text(teams,"清空").performClick();
+        require(roleConfig.activeRally() && !roleConfig.rallyParallel() && roleConfig.presetSelection()==2048,
+                "Clearing followers lost the leader");
+        active.performClick();
+        text(teams,"前6").performClick();
+        require(!roleConfig.activeRally() && roleConfig.presetSelection()==63, "Follow-only was not restored");
+        active.performClick();
+        require(roleConfig.rallyTeam()==12,"Last custom leader was forgotten");
+        text(teams,"第 12 队发起集结 · 更换").performClick();
+        text(teams,"第 1 队").performClick();
+        require(teams.validateForStart() && text(teams,"地图 X")==null && text(teams,"地图 Y")==null,
+                "Active bear still needs coordinates");
+        require(text(teams,"让白熊和脚下围栏出现在野外地图上，停稳后自动识别。点「清空」可只发起集结。").getVisibility()==View.VISIBLE,
+                "Missing map guidance");
+        require(roleConfig.rallyTeam()==1 && roleConfig.presetSelection()==127 &&
+                ((android.widget.CheckBox)text(teams,"第 7 队")).isChecked(), "Missing sixth follower");
+        text(teams,"第 7 队").performClick();
+        require(roleConfig.presetSelection()==63, "Can't deselect 7");
+        text(teams,"前6").performClick();
+        require(roleConfig.presetSelection()==127, "First six should mean followers 2-7");
+        active.performClick();
+        require(roleConfig.presetSelection()==63,"Cancel should restore 1–6");
+        BearPresetPicker draft = new BearPresetPicker(context, roleConfig, false);
+        withoutElevation(draft);
+        text(draft,label).performClick();
+        text(draft,"第 1 队发起集结 · 更换").performClick();
+        text(draft,"第 3 队").performClick();
+        require(!roleConfig.activeRally() && draft.validateForStart(), "Unsubmitted overlay altered saved settings");
+        text(draft,label).performClick();
+        require(!((android.widget.CheckBox)text(draft,label)).isChecked() && draft.validateForStart(),"Cancel did not restore follow-only");
+    }
+
     public static void main(String[] args){
         try{
             Looper.prepareMainLooper();
@@ -128,55 +192,7 @@ public final class OverlayUiRuntimeCheck {
                 layout(presets,pickerWidth);
                 if(width==1080&&font==1f)save(presets,new File(output,"preset-picker.png"));
                 presetChecks++;
-                Config roleConfig = new Config(CompatibilityRuntimeCheck.preferences(), output,
-                        path -> { throw new java.io.FileNotFoundException(path); });
-                BearPresetPicker teams = new BearPresetPicker(context, roleConfig, true);
-                withoutElevation(teams);
-                String inactive = "主动发起：选编队（当前只跟车）";
-                text(teams, inactive).performClick();
-                text(teams, "第 2 个").performClick();
-                require(roleConfig.activeRally() && roleConfig.rallyTeam()==2 && roleConfig.presetSelection()==127,
-                        "Selecting an already checked leader removed it");
-                require(roleConfig.rallyParallel() && !text(teams,"2 · 主动").isEnabled(),
-                        "Leader was offered as a follower");
-                text(teams,"全选").performClick();
-                require(!((android.widget.CheckBox)text(teams,"2 · 主动")).isChecked(),
-                        "Select all reused the leader");
-                text(teams,"前6").performClick();
-                text(teams,"主动发起：第 2 队（点此更换）").performClick();
-                text(teams,"第 12 个").performClick();
-                require(roleConfig.rallyParallel() && roleConfig.rallyTeam()==12 && roleConfig.presetSelection()==(63|2048),
-                        "Unselected leader did not join the selected teams");
-                text(teams,"前6").performClick();
-                require(roleConfig.rallyParallel() && roleConfig.presetSelection()==(63|2048),
-                        "Six followers should coexist with a separate leader");
-                text(teams,"清空").performClick();
-                require(roleConfig.activeRally() && !roleConfig.rallyParallel() && roleConfig.presetSelection()==2048,
-                        "Clearing followers lost the leader");
-                text(teams,"取消主动发起，只跟车").performClick();
-                text(teams,"前6").performClick();
-                require(!roleConfig.activeRally() && roleConfig.presetSelection()==63, "Follow-only was not restored");
-                text(teams,inactive).performClick();
-                text(teams,"第 1 个").performClick();
-                require(teams.validateForStart() && text(teams,"地图 X")==null && text(teams,"地图 Y")==null,
-                        "Active bear still needs coordinates");
-                require(text(teams,"让白熊和脚下围栏出现在野外地图上，停稳后自动识别。").getVisibility()==View.VISIBLE,
-                        "Missing map guidance");
-                require(roleConfig.rallyTeam()==1 && roleConfig.presetSelection()==127 &&
-                        ((android.widget.CheckBox)text(teams,"第 7 个")).isChecked(), "Missing sixth follower");
-                text(teams,"第 7 个").performClick();
-                require(roleConfig.presetSelection()==63, "Can't deselect 7");
-                text(teams,"前6").performClick();
-                require(roleConfig.presetSelection()==127, "First six should mean followers 2-7");
-                text(teams,"取消主动发起，只跟车").performClick();
-                require(roleConfig.presetSelection()==63,"Cancel should restore 1–6");
-                BearPresetPicker draft = new BearPresetPicker(context, roleConfig, false);
-                withoutElevation(draft);
-                text(draft,inactive).performClick();
-                text(draft,"第 3 个").performClick();
-                require(!roleConfig.activeRally() && draft.validateForStart(), "Unsubmitted overlay altered saved settings");
-                text(draft,"取消主动发起，只跟车").performClick();
-                require(text(draft,inactive)!=null && draft.validateForStart(),"Cancel did not restore follow-only");
+                checkBearPicker(context,output,pickerWidth);
                 int expectedHeight=-1,expectedCollapsed=-1;
                 for(String label:new String[]{"打熊","靶心","巨兽","野兽"}){
                     int[] calls=new int[3];

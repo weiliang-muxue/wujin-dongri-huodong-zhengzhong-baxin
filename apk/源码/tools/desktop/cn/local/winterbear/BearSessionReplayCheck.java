@@ -33,19 +33,35 @@ public final class BearSessionReplayCheck {
         else flow.start(1000);
     }
     private Frame read(String sec,Phase phase,boolean maskTitle){
+        return read(sec,phase,maskTitle?1:0);
+    }
+    private Frame read(String sec,Phase phase,int mask){
+        return read(sec,phase,mask,0);
+    }
+    private Frame read(String sec,Phase phase,int mask,int inset){
         Bitmap src=BitmapFactory.decodeFile(frames.resolve("f"+sec+".png").toString());
         if(src==null)throw new IllegalArgumentException("Missing frame "+sec);
-        if(maskTitle){
-            // Obscure only the title in a 432x960 test input, leaving the tab, arrow and rows.
+        if(mask>0){
+            // Add progressively more obstruction to a 432x960 test input.
             var g=src.image.createGraphics();
             g.setColor(new Color(8,47,85));
-            g.fillRect(54,(sec.equals("15")||sec.equals("20"))?56:108,87,29);
+            int top=sec.equals("15")||sec.equals("20")?56:108;
+            g.fillRect(54,top,87,29);
+            if(mask>=2)g.fillRect(42,top+48,80,33);
+            if(mask>=3)g.fillRect(0,top-8,46,44);
             g.dispose();
         }
-        Bitmap b=Bitmap.createScaledBitmap(src,config.width(),config.height(),true);
+        Bitmap b=Bitmap.createScaledBitmap(src,config.width(),config.height()-inset,true);
+        if(inset>0){
+            var screen=new java.awt.image.BufferedImage(config.width(),config.height(),java.awt.image.BufferedImage.TYPE_INT_RGB);
+            var g=screen.createGraphics();
+            g.drawImage(b.image,0,inset,null);g.dispose();
+            b.recycle();b=new Bitmap(screen);
+        }
         try{
             matcher.frame(b);
-            return matcher.observe(phase,null,flow.queueClockCount(),flow.needsMapEntry()?Matcher.Scan.FULL:Matcher.Scan.NO_ENTRY);
+            boolean inspectEntry=flow.needsMapEntry()||(inset>0&&phase==Phase.MAP);
+            return matcher.observe(phase,null,flow.queueClockCount(),inspectEntry?Matcher.Scan.FULL:Matcher.Scan.NO_ENTRY);
         }finally{
             b.recycle();src.recycle();
         }
@@ -61,6 +77,29 @@ public final class BearSessionReplayCheck {
     }
     private static void require(boolean condition,String message){
         if(!condition)throw new AssertionError(message);
+    }
+    private void verifyLayout(int inset){
+        start(true);
+        String size=config.width()+"x"+config.height()+" +"+inset;
+        Frame list=read("514",Phase.ENTER_LIST,0,inset);
+        require(list.rallyList&&list.rows.size()==3,"Missing rally "+size);
+        int[] expected={142,212,222};
+        for(int i=0;i<expected.length;i++)
+            require(list.rows.get(i).secondsLeft==expected[i],"Wrong timer "+i+" at "+size);
+        Frame grey=read("155",Phase.FIND,0,inset);
+        require(grey.rallyList&&grey.rows.isEmpty(),"Grey plus selected "+size);
+        if(inset>0){
+            Frame before=read("511",Phase.MAP,0,inset);
+            Frame after=read("512",Phase.MAP,0,inset);
+            require(before.shortcutX==0&&after.shortcutX>0,"Covered shortcut "+size);
+            Frame leader=read("205",Phase.RALLY_FORMATION,0,inset);
+            require(leader.formation&&leader.deploy&&leader.activePreset==0,"Active team "+size);
+            Frame back=read("520",Phase.RETURN_MAP,0,inset);
+            require(back.rallyList&&back.backX>0&&back.rows.isEmpty(),"Post-dispatch return "+size);
+        }
+        Frame follower=read("516",Phase.SEND,0,inset);
+        require(follower.formation&&follower.deploy&&follower.activePreset==1,"Follow team "+size);
+        System.out.println("Layout passed "+size);
     }
     private void verifyLists(){
         for(String sec:new String[]{"15","20","105","155","520","670"}){
@@ -78,6 +117,27 @@ public final class BearSessionReplayCheck {
         }
         Frame overview=read("260",Phase.MAP,false);
         require(!overview.map&&!overview.rallyList,"Overview cannot authorize navigation");
+        for(String sec:new String[]{"15","98","116","155","183","514","581","601","650"}){
+            Frame confirm=read(sec,Phase.VERIFY,2);
+            require(confirm.rallyList&&confirm.backX>0&&confirm.rows.isEmpty(),"Lost covered list at "+sec);
+        }
+        for(String sec:new String[]{"98","514"}){
+            Frame obscured=read(sec,Phase.VERIFY,3);
+            require(!obscured.rallyList&&obscured.backX==0&&obscured.rows.isEmpty(),"Missing arrow ignored at "+sec);
+        }
+        Frame clocks=read("514",Phase.ENTER_LIST,2);
+        require(clocks.rows.size()==3&&clocks.rows.get(0).secondsLeft==142&&clocks.rows.get(1).secondsLeft==212
+                &&clocks.rows.get(2).secondsLeft==222,"Compressed clocks from 08:34");
+        Frame grey=read("155",Phase.FIND,2);
+        require(grey.rallyCards&&grey.rows.isEmpty(),"Grey button should not allow a join");
+        for(String sec:new String[]{"330","537","545","546"}){
+            Frame map=read(sec,Phase.MAP,false);
+            require(map.map&&map.marchUsed==(sec.equals("330")?4:6)&&map.marchCapacity==6,"Counter at "+sec);
+        }
+        for(String sec:new String[]{"572","573","574"}){
+            Frame hidden=read(sec,Phase.MAP,false);
+            require(!hidden.marchHidden&&hidden.marchUsed<0&&hidden.shortcutX==0,"Card covering march count at "+sec);
+        }
     }
     private void replay(){
         start(true);
@@ -122,6 +182,13 @@ public final class BearSessionReplayCheck {
         Config c=new Config(Path.of(args[1]),Path.of(args[2]),1080,2400);
         try(Matcher m=new Matcher(c,new CounterOcr())){
             new BearSessionReplayCheck(Path.of(args[3]),c,m).replay();
+        }
+        for(int width:new int[]{432,540,576,600,640,720,900,960,1080,1152,1344}){
+            int height=width==1080?2340:Math.round(width*960f/432);
+            Config layout=new Config(Path.of(args[1]),Path.of(args[2]),width,height);
+            try(Matcher m=new Matcher(layout,new CounterOcr())){
+                new BearSessionReplayCheck(Path.of(args[3]),layout,m).verifyLayout(width==1080?136:0);
+            }
         }
     }
 }

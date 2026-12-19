@@ -1,11 +1,15 @@
 package cn.local.winterbear;
 
 import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import java.io.IOException;
+import java.io.InputStream;
 import cn.local.automation.VisualLocator;
 import cn.local.automation.VisualAnchor;
 import android.graphics.Rect;
 import org.opencv.android.OpenCVLoader;
 import org.opencv.android.Utils;
+import org.opencv.core.Core;
 import org.opencv.core.Mat;
 import org.opencv.core.Size;
 import org.opencv.imgproc.Imgproc;
@@ -62,6 +66,7 @@ final class Matcher implements AutoCloseable {
         return config.p.getBoolean("manualMarch",config.p.getBoolean("manualCalibration",false));
     }
     private boolean pixelsReady,rgbaReady;
+    private int rallyBands,contentTop;
     private final Mat rgba;
     // Normalized 540-wide maps shared by the map-panel detector and the march-timer
     // reader. Both previously decoded the same bitmap from scratch on a clock frame.
@@ -73,6 +78,8 @@ final class Matcher implements AutoCloseable {
         currentBitmap=bitmap;
         scale=Math.min(1.0,1080.0/bitmap.getWidth());
         pixelsReady=false;
+        rallyBands=-1;
+        contentTop=-1;
         mapReady=false;
         rgbaReady=false;
     }
@@ -192,7 +199,7 @@ final class Matcher implements AutoCloseable {
         if(hits.isEmpty())return null;
         return hits.get(0);
     }
-    enum Scan { FULL, NO_ENTRY, MAP_CHECK }
+    enum Scan { FULL, NO_ENTRY, MAP_CHECK, ALLIANCE_FIRST }
     BearFlow.Frame observe(){return observe(null,null);}
     BearFlow.Frame observe(MarchFlow.Phase phase,BearFlow.Frame expired){return observe(phase,expired,-1);}
     BearFlow.Frame observe(MarchFlow.Phase phase,BearFlow.Frame expired,int clockCount) {
@@ -236,7 +243,10 @@ final class Matcher implements AutoCloseable {
             return f;
         }
         boolean expectMap=phase==MarchFlow.Phase.MAP || phase==MarchFlow.Phase.RETURN_MAP || phase==MarchFlow.Phase.RALLY_TARGET;
-        Hit header=null,formation=null,deploy=null;
+        Hit header=null,formation=null,deploy=null,softDeploy=null;
+        boolean checkedStrip=false,readFlags=false;
+        boolean choosingTeam=phase==MarchFlow.Phase.FORMATION||phase==MarchFlow.Phase.SEND
+                ||phase==MarchFlow.Phase.RALLY_FORMATION;
         boolean expectFormation=phase==MarchFlow.Phase.FORMATION||phase==MarchFlow.Phase.SEND
                 ||phase==MarchFlow.Phase.RETURN_MAP||phase==MarchFlow.Phase.RETURN_LIST
                 ||phase==MarchFlow.Phase.RALLY_FORMATION||phase==MarchFlow.Phase.RALLY_VERIFY
@@ -246,18 +256,28 @@ final class Matcher implements AutoCloseable {
         MarchPanel panel=expectMap?mapPanel(targetOnly):null;
         if(mapOnly&&panel==null)return f;
         if(panel==null){
-            header=nearConfigured("header");
+            if(!choosingTeam)header=nearConfigured("header");
             // Two independent controls and the leading flags must agree on this
             // frame before skipping the map and wide alliance-title searches.
             if(header==null&&expectFormation){
                 deploy=nearConfigured("deploy");
-                if(deploy!=null)formation=localFormation();
+                if(deploy==null)softDeploy=softDeploy();
+                if(deploy!=null||softDeploy!=null){
+                    formation=localFormation();
+                    if(formation==null&&automaticLayout()){
+                        readFlags=feedback().readFormation(gray,w,height,f,config);
+                        f.formation=readFlags;
+                    }
+                }
             }
+            if(choosingTeam&&formation==null&&!f.formation)header=nearConfigured("header");
             // The standalone client and the Mini Program put the same strip at
             // different heights. The title may be the only unavailable sample.
-            if(header==null && formation==null && !mapOnly && !targetOnly)
+            if(header==null && formation==null && !f.formation && !mapOnly && !targetOnly){
                 readListStrip(f);
-            if(header==null&&formation==null&&!f.rallyList){
+                checkedStrip=true;
+            }
+            if(header==null&&formation==null&&!f.formation&&!f.rallyList){
                 if(!expectMap)panel=mapPanel();
                 if(panel==null)header=unique("header",new Rect(0,0,w*3/4,height/2));
             }
@@ -280,21 +300,28 @@ final class Matcher implements AutoCloseable {
         // A recognised rally page has no map counters or preset flags. Avoid
         // searching every absent template over this large screenshot.
         if(header!=null){
-            Hit tab=locate("rally_tab",new Rect(0,header.y,w/2,Math.min(height,header.y+w/3)));
-            if(tab!=null){f.rallyX=tab.x;f.rallyY=tab.y;f.rallyList=true;}
-            Hit back=locate("back",new Rect(0,0,w/3,height/2));
-            if(back!=null){f.backX=back.x;f.backY=back.y;}
+            Hit tab=nearConfigured("rally_tab"),back=nearConfigured("back");
+            if(!checkedStrip&&(tab==null||back==null))readListStrip(f);
+            if(!f.rallyList){
+                if(tab==null)tab=unique("rally_tab",new Rect(0,header.y,w/2,Math.min(height,header.y+w/3)));
+                if(tab!=null){f.rallyX=tab.x;f.rallyY=tab.y;f.rallyList=true;}
+                if(back==null)back=unique("back",new Rect(0,0,w/3,height/2));
+                if(back!=null){f.backX=back.x;f.backY=back.y;}
+            }
         }else if(!f.rallyList){
             if(!f.map){
-                if(formation!=null)feedback().observeErrors(gray,f,w,height);
+                if(formation!=null||f.formation)feedback().observeErrors(gray,f,w,height);
                 else feedback().observe(gray,f,w,height);
                 if(f.troopOverflow||f.rallyTooLate)return f;
+                if(formation==null&&(!f.formation||!automaticLayout()))formation=locateFormation(new Rect(0,height/12,w*2/3,height*2/3));
+                f.formation|=formation!=null;
+                if(deploy==null&&f.formation&&!f.worldMapChrome)deploy=softDeploy;
                 if(deploy==null)deploy=locate("deploy",new Rect(w/2,height/2,w,height));
                 f.deploy=deploy!=null;
                 if(deploy!=null){f.deployX=deploy.x;f.deployY=deploy.y;}
-                if(formation==null)formation=locateFormation(new Rect(0,height/12,w*2/3,height*2/3));
-                f.formation|=formation!=null;
-                Hit back=locate("back",new Rect(0,0,w/3,height/2));
+                // Team selection uses only the flags and deploy button. A return
+                // action always gets a new frame in its own phase.
+                Hit back=choosingTeam&&f.formation&&f.deploy?null:locate("back",new Rect(0,0,w/3,height/2));
                 if(back!=null){f.backX=back.x;f.backY=back.y;}
                 if(!f.formation||!f.deploy){
                     Hit world=locate("world",new Rect(w*2/3,height*2/3,w,height));
@@ -333,11 +360,16 @@ final class Matcher implements AutoCloseable {
             if(phase!=null && (f.marchUsed>=f.marchCapacity ||(f.marchUsed<0 && !f.marchHidden)
                     || phase==MarchFlow.Phase.VERIFY || phase==MarchFlow.Phase.RETURN_MAP))return f;
             stage="识别地图入口";
+            if(scan==Scan.ALLIANCE_FIRST&&config.has("war")&&config.has("rally_tab")){
+                Hit alliance=nearConfigured("alliance");
+                if(alliance!=null){f.allianceX=alliance.x;f.allianceY=alliance.y;return f;}
+            }
             if(expired!=null && expired.map && expired.shortcutX<=0 && expired.allianceX>0 && config.has("war") && config.has("rally_tab")){
                 Hit alliance=near("alliance",expired.allianceX,expired.allianceY);
                 if(alliance!=null){f.allianceX=alliance.x;f.allianceY=alliance.y;return f;}
             }
             Hit shortcut=expired!=null && expired.map && expired.shortcutX>0?near("shortcut",expired.shortcutX,expired.shortcutY):nearConfigured("shortcut");
+            if(shortcut==null&&phase!=null&&config.has("shortcut")&&referenceShortcut(f))return f;
             if(shortcut==null){
                 List<Hit> hits=find("shortcut",new Rect((int)(w*.8),(int)(height*.15),w,(int)(height*.8)),1);
                 if(!hits.isEmpty())shortcut=hits.get(0);
@@ -353,6 +385,7 @@ final class Matcher implements AutoCloseable {
             f.rallyBanner=true;
             return f;
         }
+        if(f.rallyList)f.rallyCards=rallyBands()>0;
         // Verification only needs the page/dispatch controls. Picking rows or
         // reading their clocks here can make the map-return confirmation itself stale.
         if(f.rallyList && (phase==MarchFlow.Phase.MAP || phase==MarchFlow.Phase.RETURN_MAP
@@ -362,11 +395,12 @@ final class Matcher implements AutoCloseable {
         if(f.formation||f.deploy){
             stage="识别预设编队";
             for(int i=0;i<f.savedPreset.length;i++){
+                if(f.savedPreset[i])continue;
                 Hit flag=presetNear(i,formation);
                 f.savedPreset[i]=flag!=null;
                 if(flag!=null){f.presetX[i]=flag.x;f.presetY[i]=flag.y;}
             }
-            feedback().formation(gray,color,f,config.width(),config.height(),config);
+            feedback().formation(gray,color,f,config.width(),config.height(),config,readFlags);
             if(f.formation && f.deploy && !f.savedPreset[PresetOrder.SEVENTH_SLOT]) locateSeventhFlag(f);
             PresetHighlight active=PresetHighlight.read(currentBitmap,f.savedPreset,i->f.presetX[i],i->f.presetY[i]);
             f.activePreset=active.slot;
@@ -415,6 +449,16 @@ final class Matcher implements AutoCloseable {
                 if(row.available&&row.x>0&&row.y>0){
                     if(countdown==null)countdown=new CountdownVision(config::openAsset);
                     seconds=countdown.read(gray,scaledWidth,row.x,row.y,scale);
+                    if(seconds<0&&automaticLayout()&&contentTop()>0){
+                        // In a vertically fitted view the clock is a little
+                        // closer to its own +. Do not widen the crop across rows.
+                        double ratio=contentAspect();
+                        int offset=(int)Math.round(scaledWidth*.24*(1-ratio));
+                        if(Math.abs(offset)>1&&Math.abs(ratio-1)<=.15){
+                            int retry=countdown.read(gray,scaledWidth,row.x,row.y+offset,scale);
+                            if(retry>=60)seconds=retry;
+                        }
+                    }
                 }
                 f.rows.set(i,new BearFlow.Row(row.order,row.x,row.y,row.available,seconds));
             }
@@ -426,35 +470,116 @@ final class Matcher implements AutoCloseable {
     // identifies the page. A join still needs a bear, green + and live timer.
     private void readListStrip(BearFlow.Frame f){
         preparePixels();
-        if(!config.rallyReady()||!hasRallyBands())return;
-        int width=gray.cols();
-        Mat arrow=template("back"),tab=template("rally_tab");
+        if(!config.rallyReady()||rallyBands()==0)return;
+        prepareMap();
+        int width=mapGray.cols();
+        Mat arrow=normalized("back"),tab=normalized("rally_tab");
         if(arrow==null||tab==null)return;
-        VisualLocator.Match back=VisualLocator.uniqueAdaptive(gray,arrow,
-                new org.opencv.core.Rect(0,0,width/4,Math.min(gray.rows(),width*2/3)),config.threshold(),true);
+        VisualLocator.Match back=stripMatch(arrow,
+                new org.opencv.core.Rect(0,0,width/4,Math.min(mapGray.rows(),width*2/3)));
         if(back==null)return;
         double unit=back.width/102.;
         VisualAnchor anchor=new VisualAnchor(back.x,back.y,unit);
-        VisualLocator.Match selected=VisualLocator.uniqueAdaptive(gray,tab,
-                VisualAnchor.near(anchor,45,65,225,200),config.threshold(),true);
-        if(selected==null || Math.abs(selected.width/(double)tab.cols()-back.width/(double)arrow.cols())>.20
-                || Math.abs(selected.x-back.x-132*unit)>45*unit
-                || Math.abs(selected.y-back.y-130*unit)>35*unit)return;
+        VisualLocator.Match selected=stripMatch(tab,VisualAnchor.near(anchor,45,65,225,200));
+        if(selected==null){
+            // The title and tab can disappear together behind the overlay.
+            // The arrow, separate cards and either the bottom label or a
+            // column of join buttons must all agree. Never tap the footer.
+            if(rallyBands()<2||(!hasAutoJoinLabel(unit)&&!alignedJoinButtons(unit)))return;
+        }else{
+            if(Math.abs(selected.width/(double)tab.cols()-back.width/(double)arrow.cols())>.20
+                    || Math.abs(selected.x-back.x-132*unit)>45*unit
+                    || Math.abs(selected.y-back.y-130*unit)>35*unit)return;
+            f.rallyX=(int)Math.round(selected.x*config.width()/width);
+            f.rallyY=(int)Math.round(selected.y*config.height()/mapGray.rows());
+        }
         f.header=true;f.rallyList=true;
-        f.backX=(int)Math.round(back.x/scale);f.backY=(int)Math.round(back.y/scale);
-        f.rallyX=(int)Math.round(selected.x/scale);f.rallyY=(int)Math.round(selected.y/scale);
+        f.backX=(int)Math.round(back.x*config.width()/width);f.backY=(int)Math.round(back.y*config.height()/mapGray.rows());
+    }
+    private boolean hasAutoJoinLabel(double unit){
+        Mat full=normalized("auto_join");
+        if(full==null)return false;
+        // Only the first four characters are shared by both button states.
+        Mat label=full.colRange(0,full.cols()*67/100);
+        int w=mapGray.cols(),h=mapGray.rows(),top=h-w/4;
+        try{
+            VisualLocator.Match match=stripMatch(label,new org.opencv.core.Rect(w/5,top,w*3/5,h-top));
+            return match!=null&&Math.abs(match.width/(double)label.cols()-2*unit)<.20;
+        }finally{label.release();}
+    }
+    private boolean alignedJoinButtons(double unit){
+        Mat plus=normalized("join_reference");
+        if(plus==null)return false;
+        int w=mapGray.cols(),h=mapGray.rows();
+        org.opencv.core.Rect area=new org.opencv.core.Rect(3*w/4,h/6,w/4,h*3/4);
+        List<VisualLocator.Match> buttons=VisualLocator.findRepeated(mapGray,plus,area,.88,6,true,null);
+        // Geometry identifies the list, not button availability. Joining
+        // still requires a fresh colour check, target and readable clock.
+        for(VisualLocator.Match a:buttons)for(VisualLocator.Match b:buttons){
+            if(Math.abs(a.width/unit-98)>18||Math.abs(b.width/unit-98)>18)continue;
+            if(Math.abs(a.x-b.x)<25*unit&&Math.abs(b.y-a.y-611*unit)<75*unit)return true;
+        }
+        return false;
+    }
+
+    // The bundled 1080-wide artwork and the normalized map share one scale.
+    // A custom title crop should not disable the independent list-strip check.
+    private Mat normalized(String key){
+        String name="normalized/"+key;
+        if(templates.containsKey(name))return templates.get(name);
+        if(missingTemplates.contains(name))return null;
+        Bitmap bitmap;
+        try(InputStream in=config.openAsset("reference/"+key+".png")){
+            bitmap=BitmapFactory.decodeStream(in);
+        }catch(IOException unavailable){missingTemplates.add(name);return null;}
+        if(bitmap==null){missingTemplates.add(name);return null;}
+        Mat raw=new Mat(),mono=new Mat(),out=new Mat();
+        try{
+            Utils.bitmapToMat(bitmap,raw);Imgproc.cvtColor(raw,mono,Imgproc.COLOR_RGBA2GRAY);
+            Imgproc.resize(mono,out,new Size(),.5,.5,Imgproc.INTER_AREA);
+            templates.put(name,out);
+            return out;
+        }finally{bitmap.recycle();raw.release();mono.release();}
+    }
+    private VisualLocator.Match stripMatch(Mat tpl,org.opencv.core.Rect area){
+        List<VisualLocator.Match> hits=VisualLocator.find(mapGray,tpl,area,.88,2,true);
+        if(!hits.isEmpty())return hits.size()==1?hits.get(0):null;
+        return VisualLocator.uniqueAdaptive(mapGray,tpl,area,.88,true,hits);
+    }
+    private boolean referenceShortcut(BearFlow.Frame f){
+        Mat icon=normalized("shortcut");
+        if(!mapReady||icon==null)return false;
+        int w=mapGray.cols(),h=mapGray.rows(),left=w*4/5;
+        VisualLocator.Match match=VisualLocator.unique(mapGray,icon,new org.opencv.core.Rect(left,h*15/100,w-left,h*65/100),.81,false);
+        if(match==null)return false;
+        int x=(int)Math.round(match.x-match.width*.5),y=(int)Math.round(match.y-match.height*.5);
+        Mat patch=mapSmall.submat(y,y+match.height,x,x+match.width);
+        byte[] expected=new byte[match.width*match.height],rgba=new byte[expected.length*4];
+        try{icon.get(0,0,expected);patch.get(0,0,rgba);}finally{patch.release();}
+        int white=0,bright=0,red=0,dark=0;
+        for(int i=0;i<expected.length;i++){
+            int r=rgba[i*4]&255,g=rgba[i*4+1]&255,b=rgba[i*4+2]&255;
+            if((expected[i]&255)>=210){bright++;if(r>200&&g>190&&b>170)white++;}
+            else if((expected[i]&255)<130){dark++;if(r>110&&r>g+40&&r>b+35)red++;}
+        }
+        if(bright==0||dark==0||white<bright*.45||red<dark*.55)return false;
+        f.shortcutX=(int)Math.round(match.x*config.width()/w);
+        f.shortcutY=(int)Math.round(match.y*config.height()/h);
+        return true;
     }
 
     // A rally row has a wide brick-red timer band above a light panel.
     // Detect the pattern on a tiny copy, without assuming a row index or offset.
-    private boolean hasRallyBands(){
+    private int rallyBands(){
+        if(rallyBands>=0)return rallyBands;
         int width=48,height=(int)Math.round(width*(double)color.rows()/color.cols());
         Mat small=new Mat();
         try{
             Imgproc.resize(color,small,new Size(width,height),0,0,Imgproc.INTER_AREA);
             byte[] rgb=new byte[height*width*3];
             small.get(0,0,rgb);
-            int lastBand=-1;
+            int lastBand=-1,lastCard=-100;
+            rallyBands=0;
             for(int y=0;y<height;y++){
                 int red=0,pale=0;
                 for(int x=3;x<width-3;x++){
@@ -464,9 +589,12 @@ final class Matcher implements AutoCloseable {
                     if(r>208&&g>181&&b>170)pale++;
                 }
                 if(red>=26)lastBand=y;
-                if(pale>=20&&lastBand>=0&&y>lastBand&&y-lastBand<=5)return true;
+                if(pale>=20&&lastBand>=0&&y>lastBand&&y-lastBand<=5&&lastBand-lastCard>=12){
+                    lastCard=lastBand;
+                    rallyBands++;
+                }
             }
-            return false;
+            return rallyBands;
         }finally{small.release();}
     }
     private int rowDistance(){return Math.max(24,config.height()/12);}
@@ -499,10 +627,37 @@ final class Matcher implements AutoCloseable {
             return false;
         }finally{strip.release();small.release();}
     }
+    // In a fitted viewport both the bear icon and the green + have the
+    // same vertical compression. Independently check both on this frame.
+    private void fittedRallies(List<RallyOrder.Detection> detections){
+        Mat join=template("join_reference"),bear=template("bear_reference"),rgb=colorTemplates.get("join_reference");
+        if(join==null||bear==null||rgb==null)return;
+        Mat button=new Mat(),target=new Mat();
+        try{
+            double ratio=contentAspect();
+            Imgproc.resize(join,button,new Size(join.cols(),Math.round(join.rows()*ratio)),0,0,Imgproc.INTER_AREA);
+            Imgproc.resize(bear,target,new Size(bear.cols(),Math.round(bear.rows()*ratio)),0,0,Imgproc.INTER_AREA);
+            int w=gray.cols(),h=gray.rows(),left=w*7/10;
+            org.opencv.core.Rect side=new org.opencv.core.Rect(left,h/6,w-left,h*94/100-h/6);
+            for(VisualLocator.Match m:VisualLocator.find(gray,button,side,config.threshold(),8,false)){
+                if(!VisualLocator.sameColor(color,rgb,m,35))continue;
+                int band=Math.round(w*.15f);
+                org.opencv.core.Rect row=new org.opencv.core.Rect(0,(int)m.y-band,w*45/100,2*band);
+                VisualLocator.Match b=VisualLocator.unique(gray,target,row,config.threshold(),false);
+                if(b==null)continue;
+                detections.add(new RallyOrder.Detection((int)Math.round(b.x/scale),(int)Math.round(b.y/scale),
+                        (int)Math.round(m.x/scale),(int)Math.round(m.y/scale),true,Math.min(m.confidence,b.confidence)));
+            }
+        }finally{button.release();target.release();}
+    }
     private List<RallyOrder.Detection> standardRallies(int w,int height){
         List<RallyOrder.Detection> detections=new ArrayList<>();
         if(config.p.getBoolean("referenceLayout",false)&&!config.p.getBoolean("manualCalibration",false)
                 && !possibleGreenButton())return detections;
+        if(automaticLayout()&&contentTop()>0&&Math.abs(contentAspect()-1)<=.15){
+            fittedRallies(detections);
+            if(rallyBands()>0&&detections.size()>=rallyBands())return detections;
+        }
         // Start from available green buttons, then verify the bear beside
         // each one. Do not run two full-column bear pyramids plus another
         // duplicate scan for every frame of the same list.
@@ -633,7 +788,75 @@ final class Matcher implements AutoCloseable {
     }
     private Hit localFormation(){
         Hit local=nearConfigured("formation");
-        return local!=null&&PresetHighlight.hasLeadingPair(i->presetNear(i,local)!=null)?local:null;
+        if(local!=null&&PresetHighlight.hasLeadingPair(i->presetNear(i,local)!=null))return local;
+        if(!automaticLayout())return null;
+        int y=config.p.getInt("formationY",0),adjusted=(int)Math.round(y*aspect());
+        if(Math.abs(adjusted-y)<config.width()/70)return null;
+        Hit other=near("formation",config.p.getInt("formationX",0),adjusted);
+        return other!=null&&PresetHighlight.hasLeadingPair(i->presetNear(i,other)!=null)?other:null;
+    }
+    private boolean automaticLayout(){
+        return config.p.getBoolean("referenceLayout",false)&&!config.p.getBoolean("manualCalibration",false);
+    }
+    private double aspect(){return Math.max(.9,Math.min(1.1,config.height()*1080./(config.width()*2400.)));}
+    private double contentAspect(){return (gray.rows()-contentTop())*1080./(gray.cols()*2400.);}
+    /** Some full-screen clients reserve a black band for the camera cutout.
+     * Propose another template height without moving the tap or changing its threshold. */
+    private int contentTop(){
+        if(contentTop>=0)return contentTop;
+        contentTop=0;
+        int limit=gray.rows()/8;
+        if(limit<2||gray.get(0,0)[0]>4)return 0;
+        Mat strip=gray.rowRange(0,limit),maxima=new Mat();
+        try{
+            Core.reduce(strip,maxima,1,Core.REDUCE_MAX);
+            byte[] values=new byte[limit];maxima.get(0,0,values);
+            int y=0;
+            while(y<limit&&(values[y]&255)<=4)y++;
+            if(y>=gray.rows()/80&&y<limit)contentTop=y;
+            return contentTop;
+        }finally{strip.release();maxima.release();}
+    }
+    // The bottom button text loses sharpness after downsampling. Check the
+    // original button colour too, and only use this candidate on a formation.
+    private Hit softDeploy(){
+        if(!automaticLayout())return null;
+        preparePixels();
+        Mat tpl=template("deploy"),rgb=colorTemplates.get("deploy");
+        if(tpl==null||tpl.empty()||rgb==null)return null;
+        int left=gray.cols()/2,top=gray.rows()-gray.rows()/8;
+        org.opencv.core.Rect area=new org.opencv.core.Rect(left,top,gray.cols()-left,gray.rows()-top);
+        Mat soft=new Mat(),adjusted=new Mat();
+        try{
+            Imgproc.GaussianBlur(tpl,soft,new Size(),1.5*gray.cols()/1080.);
+            int w=tpl.cols(),h=tpl.rows();
+            int adjustedHeight=(int)Math.round(h*aspect());
+            int topBand=contentTop();
+            int viewportHeight=(int)Math.round(h*contentAspect());
+            VisualLocator.Match best=null;
+            List<Size> sizes=new ArrayList<>();
+            sizes.add(new Size(w,h));
+            if(adjustedHeight!=h)sizes.add(new Size(w,adjustedHeight));
+            if(topBand>0&&viewportHeight!=h&&viewportHeight!=adjustedHeight&&Math.abs(viewportHeight-h)<=h*.15)
+                sizes.add(new Size(w,viewportHeight));
+            int normal=sizes.size();
+            if(gray.cols()<720){
+                sizes.add(new Size(w+1,h));sizes.add(new Size(w,h+1));sizes.add(new Size(w+1,h+1));
+            }
+            for(int i=0;i<sizes.size();i++){
+                if(i==normal&&best!=null)break;
+                Mat candidate=i==0?soft:adjusted;
+                if(i!=0)Imgproc.resize(soft,adjusted,sizes.get(i),0,0,Imgproc.INTER_LINEAR);
+                if(candidate.empty())continue;
+                for(VisualLocator.Match m:VisualLocator.find(gray,candidate,area,Math.max(.88,config.threshold()),2,false)){
+                    if(!VisualLocator.sameColor(color,rgb,m,35))continue;
+                    if(best!=null&&Math.hypot(m.x-best.x,m.y-best.y)>tpl.rows()/3.)return null;
+                    if(best==null||best.confidence<m.confidence)best=m;
+                }
+            }
+            return best==null?null:new Hit((int)Math.round(best.x/scale),(int)Math.round(best.y/scale),
+                    (int)Math.ceil(best.width/scale),(int)Math.ceil(best.height/scale),best.confidence);
+        }finally{soft.release();adjusted.release();}
     }
     private Hit locateFormation(Rect region){
         Hit local=localFormation();

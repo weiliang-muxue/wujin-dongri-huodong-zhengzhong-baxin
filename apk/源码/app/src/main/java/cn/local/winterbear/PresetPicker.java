@@ -118,7 +118,8 @@ final class PresetPicker extends LinearLayout {
             boolean reserved = i + 1 == leader && pickingLeader == null;
             CheckBox choice = choices[i];
             choice.setEnabled(!reserved);
-            choice.setText(reserved ? (i + 1) + " · 主动" : "第 " + (i + 1) + " 个");
+            choice.setAlpha(reserved ? .65f : 1f);
+            choice.setText(reserved ? (i + 1) + " · 主动" : "第 " + (i + 1) + " 队");
             choice.setContentDescription("第 " + (i + 1) + " 队" +
                     (reserved ? "已用于主动发起，不能跟车" : pickingLeader != null ? "设为主动发起" : "加入集结"));
         }

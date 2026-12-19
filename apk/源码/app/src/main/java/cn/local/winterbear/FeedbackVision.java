@@ -20,6 +20,7 @@ final class FeedbackVision implements AutoCloseable {
     private final Mat formationLabel;
     private final Mat lateBody,cancel;
     private final Mat[] preset=new Mat[6];
+    private final Mat clearFrame=new Mat(),clearLegacy=new Mat();
     interface Assets { InputStream open(String path) throws IOException; }
     FeedbackVision(Config config){this(config::openAsset);}
     FeedbackVision(Assets assets){body=load(assets,"troop_overflow");title=load(assets,"confirm_title");button=load(assets,"confirm_ok");bodyV2=load(assets,"troop_overflow_v2");buttonV2=load(assets,"confirm_ok_v2");formationLabel=load(assets,"formation");lateBody=load(assets,"rally_too_late");cancel=load(assets,"rally_cancel");city=load(assets,"map_city");search=load(assets,"map_search");bear=load(assets,"bear_label");plus=load(assets,"green_plus");plusColor=load(assets,"green_plus",true);bearTop=load(assets,"bear_label_top");plusTop=load(assets,"green_plus_top");plusTopColor=load(assets,"green_plus_top",true);deploy=load(assets,"deploy");deployColor=load(assets,"deploy",true);for(int i=0;i<6;i++)preset[i]=load(assets,"preset"+i);}
@@ -58,6 +59,10 @@ final class FeedbackVision implements AutoCloseable {
         Mat small=new Mat();
         try{
             Imgproc.resize(fullGray,small,new Size(324,rows),0,0,Imgproc.INTER_AREA);
+            // Only skip a negative dialog search for a byte-identical input.
+            // Always locate all actionable controls again on the new screenshot.
+            Mat previous=rows==Math.round(height*324f/width)?clearFrame:clearLegacy;
+            if(errorsOnly&&previous.rows()==rows&&Core.norm(previous,small,Core.NORM_INF)==0)return;
             // Find the short button first. Exhaustively matching long error
             // sentences on every normal map frame consumed most of the scan.
             Point cancelButton=hit(small,cancel,new Rect(0,rows/4,324,rows*3/4));
@@ -81,6 +86,7 @@ final class FeedbackVision implements AutoCloseable {
                     frame.troopOverflow=true;frame.dialogOkX=(int)Math.round(ok.x*width/324);frame.dialogOkY=(int)Math.round(ok.y*height/rows);break;
                 }
             }
+            if(errorsOnly&&!frame.troopOverflow&&!frame.rallyTooLate)small.copyTo(previous);
         }finally{small.release();}
     }
     private List<Point> hits(Mat screen,Mat template,Rect region){
@@ -141,7 +147,21 @@ final class FeedbackVision implements AutoCloseable {
             if(PresetHighlight.hasLeadingPair(i->near(gray,preset[i],label,-35+33.5*i,-73.5,-15+33.5*i,-52.5)!=null))return label;
         }return null;
     }
-    void formation(Mat fullGray,Mat fullColor,BearFlow.Frame frame,int width,int height,Config config){
+    // Used only when an enabled deploy button is already visible. Downsample
+    // once and confirm the label together with two leading flags on this frame.
+    boolean readFormation(Mat fullGray,int width,int height,BearFlow.Frame frame,Config config){
+        if(!ReferenceLayout.supported(width,height))return false;
+        int rows=Math.round(height*324f/width);
+        Mat small=new Mat();
+        try{
+            Imgproc.resize(fullGray,small,new Size(324,rows),0,0,Imgproc.INTER_AREA);
+            Point anchor=formationAnchor(small,rows);
+            if(anchor==null)return false;
+            readFlags(small,anchor,frame,width,height,config,rows);
+            return true;
+        }finally{small.release();}
+    }
+    void formation(Mat fullGray,Mat fullColor,BearFlow.Frame frame,int width,int height,Config config,boolean readFlags){
         if(!frame.formation||frame.header||!ReferenceLayout.supported(width,height))return;
         if(frame.deploy){
             boolean complete=true;
@@ -150,7 +170,7 @@ final class FeedbackVision implements AutoCloseable {
             if(complete)return;
         }
         int rows=Math.round(height*324f/width);
-        formationAt(fullGray,fullColor,frame,width,height,config,rows);
+        if(!readFlags||!frame.deploy)formationAt(fullGray,fullColor,frame,width,height,config,rows);
         int legacy=new ReferenceLayout(width,height).feedbackHeight();
         if(rows!=legacy)formationAt(fullGray,fullColor,frame,width,height,config,legacy);
     }
@@ -164,13 +184,16 @@ final class FeedbackVision implements AutoCloseable {
                 if(buttons.size()==1){Point p=buttons.get(0);frame.deploy=true;frame.deployX=(int)Math.round(p.x*width/324);frame.deployY=(int)Math.round(p.y*height/rows);}
             }
             Point anchor=formationAnchor(gray,rows);if(anchor==null)return;
+            readFlags(gray,anchor,frame,width,height,config,rows);
+        }finally{gray.release();color.release();}
+    }
+    private void readFlags(Mat gray,Point anchor,BearFlow.Frame frame,int width,int height,Config config,int rows){
             int[] x={29,63,96,129,163,196};
             boolean automatic=config.p.getBoolean("referenceLayout",false)&&!config.p.getBoolean("manualCalibration",false);
             for(int i=0;i<6;i++)if(!frame.savedPreset[i]&&(automatic||(Math.abs(config.p.getInt("presetX"+i,0)*324.0/width-x[i])<6&&Math.abs(config.p.getInt("presetY"+i,0)*rows/(double)height-128)<6))){
                 Point p=near(gray,preset[i],anchor,x[i]-64,-73.5,x[i]-44,-52.5);
                 if(p!=null){frame.savedPreset[i]=true;frame.presetX[i]=(int)Math.round(p.x*width/324);frame.presetY[i]=(int)Math.round(p.y*height/rows);}
             }
-        }finally{gray.release();color.release();}
     }
-    public void close(){body.release();title.release();button.release();bodyV2.release();buttonV2.release();formationLabel.release();lateBody.release();cancel.release();city.release();search.release();bear.release();plus.release();plusColor.release();bearTop.release();plusTop.release();plusTopColor.release();deploy.release();deployColor.release();for(Mat p:preset)p.release();}
+    public void close(){clearFrame.release();clearLegacy.release();body.release();title.release();button.release();bodyV2.release();buttonV2.release();formationLabel.release();lateBody.release();cancel.release();city.release();search.release();bear.release();plus.release();plusColor.release();bearTop.release();plusTop.release();plusTopColor.release();deploy.release();deployColor.release();for(Mat p:preset)p.release();}
 }

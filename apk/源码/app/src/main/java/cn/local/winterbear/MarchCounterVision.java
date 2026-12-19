@@ -57,7 +57,39 @@ final class MarchCounterVision {
                 value=candidate;agreement++;
             }
         }
-        return agreement>=2?value:-1;
+        if(agreement>=2)return value;
+        // A translucent heading over moving snow can leave just one clear
+        // threshold. Re-read the whole x/N, including the diagonal slash.
+        if(agreement==1||region.height()<48){
+            int narrow=-1;
+            for(int threshold:new int[]{165,155,145}){
+                int candidate=read(pixels,w,h,threshold,ink,seen,queue);
+                if(candidate<0)continue;
+                if(value>=0&&value!=candidate)return -1;
+                value=candidate;agreement++;narrow=threshold;
+            }
+            if(agreement>=2)return value;
+            // When the original strokes are very small, just a few levels
+            // preserve the slash. Require the same whole fraction three times.
+            if(agreement==1&&narrow>=0&&region.height()<48){
+                for(int delta:new int[]{-2,-1,1,2}){
+                    int candidate=read(pixels,w,h,narrow+delta,ink,seen,queue);
+                    if(candidate<0)continue;
+                    if(value!=candidate)return -1;
+                    agreement++;
+                }
+                if(agreement>=3)return value;
+            }
+        }
+        // Dimmer pixels may only veto a departure. Never derive a spare
+        // slot from these readings, even when they happen to agree.
+        for(int threshold=135;threshold>=120;threshold-=3){
+            int candidate=read(pixels,w,h,threshold,ink,seen,queue);
+            if(candidate<0)continue;
+            if(candidate/10!=candidate%10||(value>=0&&candidate!=value))return -1;
+            value=candidate;agreement++;
+        }
+        return agreement>=3?value:-1;
     }
 
     private int read(int[] intensity,int w,int h,int threshold,boolean[] ink,boolean[] seen,int[] queue){

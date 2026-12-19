@@ -2,6 +2,26 @@ package cn.local.winterbear;
 
 /** Confirms two fresh real screenshots from the same foreground app and dimensions. */
 final class LiveMapCheck {
+    /** Opening a saved game may take time. Do not inspect the launcher or a different app. */
+    static final class Launch {
+        enum Step { WAIT, READ, CANCEL }
+        private final String target;
+        private final long until;
+        private boolean entered;
+
+        Launch(String target,long now){
+            this.target=target;
+            until=now+60_000;
+        }
+
+        Step next(String bound,String foreground,boolean interactive,long now){
+            if(!interactive||now>=until||target==null||target.isEmpty()||!target.equals(bound))return Step.CANCEL;
+            if(!target.equals(foreground))return entered?Step.CANCEL:Step.WAIT;
+            entered=true;
+            return Step.READ;
+        }
+    }
+
     private String app="";
     private int width,height,used=-1,capacity=-1;
     private long at;

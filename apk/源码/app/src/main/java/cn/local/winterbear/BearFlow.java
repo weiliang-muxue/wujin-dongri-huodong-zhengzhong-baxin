@@ -18,7 +18,7 @@ public final class BearFlow {
     public static final class Frame {
         public boolean header, deploy, rallyBanner;
         public boolean map, formation, autoJoin, navigationBack;
-        public boolean marchHidden, rallyList, troopOverflow, worldMapChrome;
+        public boolean marchHidden, rallyList, rallyCards, troopOverflow, worldMapChrome;
         public SpecialMarchState.Visibility specialMarch=SpecialMarchState.Visibility.UNKNOWN;
         public int dialogOkX,dialogOkY;
         public boolean rallyTooLate;
