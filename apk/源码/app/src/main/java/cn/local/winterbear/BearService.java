@@ -666,6 +666,10 @@ public final class BearService extends AccessibilityService {
             flow.deferPending();setStatus("返回前重新确认页面");
             main.postDelayed(tick,250);return;
         }
+        if(!flow.pendingInTime(now)){
+            flow.deferPending();setStatus("剩余时间已变，重新核对集结");
+            main.postDelayed(tick,250);return;
+        }
         if(!BearFlow.Frame.fresh(now-capturedAt)){
             flow.deferPending();setStatus(flow.waitForFreshFrame(now).message);
             main.postDelayed(tick,250);return;
@@ -682,8 +686,7 @@ public final class BearService extends AccessibilityService {
                     flow.complete(true,SystemClock.elapsedRealtime());
                     if(config.p.getInt("nextPreset",0)!=flow.nextPreset)config.p.edit().putInt("nextPreset",flow.nextPreset).apply();
                     if(!flow.running&&flow.expired(SystemClock.elapsedRealtime()))pause("已达到本次运行时长");
-                    // Capture as soon as the flow's own settle window (550/700 ms) ends,
-                    // not after a fixed 850 ms that adds idle time to every click.
+                    // Recheck each action as soon as its own settle window ends.
                     else if(!ok)pause("触控被打断，已暂停；未确认上车");
                     else main.postDelayed(tick,Math.max(200,Math.min(850,flow.settleMillis(SystemClock.elapsedRealtime())+40)));
                 }

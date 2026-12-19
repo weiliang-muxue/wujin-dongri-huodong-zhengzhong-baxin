@@ -53,7 +53,7 @@ public final class HuntActivity extends Activity {
         Ui.button(this,settings,"目标等级  "+level,false,()->number("目标等级",level,1,99,n->level=n));
         String activity=mode==HuntFlow.Mode.GIANT?"巨兽":"野兽";
         Ui.button(this,settings,activity+"同时派出  "+limit+" 队",false,()->new AlertDialog.Builder(this).setTitle(activity+"同时派出的队数").setSingleChoiceItems(new String[]{"1 队","2 队","3 队","4 队","5 队","6 队"},limit-1,(d,n)->{limit=n+1;d.dismiss();render();}).show());
-        settings.addView(Ui.text(this,"只计算本次任务队伍，回城后自动补队。总行军满 6 队时等待空位。",14,Ui.MUTED));
+        settings.addView(Ui.text(this,"只计算本次任务队伍，回城后自动补队。行军已满时等待空位。\n士兵超出上限会自动关闭提示，用原编队重试一次。再次超编会暂停，方便你调整兵量。\n来不及抵达时只点取消，保留原编队返回地图重新搜索。",14,Ui.MUTED));
         PresetPicker presets=new PresetPicker(this,presetSelection,value->{
             presetSelection=value;
             if(launchButton!=null)launchButton.setText(launchLabel());

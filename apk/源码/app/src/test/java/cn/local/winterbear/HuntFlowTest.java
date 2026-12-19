@@ -182,7 +182,8 @@ public class HuntFlowTest {
     Frame map(int n){Frame f=new Frame();f.page=Page.MAP;f.used=n;if(n>=0){f.marches=new HuntMarches.Row[n];for(int i=0;i<n;i++)f.marches[i]=new HuntMarches.Row(i*0x9e3779b97f4a7c15L,3600+i*1800-(int)((now+2000)/1000));}return f;}
     static Frame search(Mode m,int n){Frame f=new Frame();f.width=540;f.height=1200;f.page=Page.SEARCH;f.category=m.ordinal();f.level=n;f.point(Kind.CATEGORY,300,950);return f;}
     int selectedInGame;
-    Frame form(){Frame f=new Frame();f.activePreset=selectedInGame;f.page=Page.FORMATION;java.util.Arrays.fill(f.presets,true);return f;}
+    Frame form(){Frame f=new Frame();f.activePreset=selectedInGame;f.page=Page.FORMATION;java.util.Arrays.fill(f.presets,true);
+        f.width=1080;f.height=2400;f.point(Kind.BACK,65,308);return f;}
     static Frame page(Page p,int level){Frame f=new Frame();f.page=p;f.level=level;return f;}
     static Frame energy(int stock,int stamina){Frame f=page(Page.ENERGY,-1);f.stock=stock;f.energy=stamina;return f;}
     Action see(HuntFlow f,Frame frame){now+=2000;return f.next(frame,now);}
@@ -200,6 +201,34 @@ public class HuntFlowTest {
     Frame map(int n,int capacity){Frame f=map(n);f.capacity=capacity;return f;}
     @Test public void smallerCapacityIsFullAtItsDenominator(){for(Mode mode:Mode.values()){HuntFlow f=create(mode,1,0);see(f,map(5,5));assertEquals(Kind.WAIT,see(f,map(5,5)).kind);assertEquals(Kind.WAIT,see(f,map(4,5)).kind);click(f,map(4,5),Kind.OPEN);}}
     @Test public void fullGameSlotsStillWait(){for(Mode mode:Mode.values()){HuntFlow f=create(mode,1,0);see(f,map(6));assertEquals(Kind.WAIT,see(f,map(6)).kind);assertEquals(Kind.WAIT,see(f,map(5)).kind);click(f,map(5),Kind.OPEN);}}
+    @Test public void fullCounterAfterRejectionCanWaitWithoutEveryMarchDetail(){
+        for(Mode mode:Mode.values())for(int cap:new int[]{5,6}){
+            HuntFlow flow=create(mode,1,20);toFormation(flow);click(flow,form(),Kind.DEPLOY);
+            click(flow,overflow(),Kind.DISMISS);click(flow,form(),Kind.BACK);
+            assertEquals(Kind.WAIT,see(flow,map(cap,cap)).kind);now+=3000;
+            Frame full=map(cap,cap);full.marches=null;
+            for(int i=0;i<16;i++){
+                Action wait=see(flow,full);
+                assertEquals(Kind.WAIT,wait.kind);
+                if(i>0)assertTrue(wait.message.contains("等待空位"));
+            }
+            Frame hidden=map(-1);hidden.marchPanelAbsent=true;
+            for(int i=0;i<3;i++)assertEquals(Kind.WAIT,see(flow,hidden).kind);
+            Frame partial=map(cap-1,cap);partial.marches=map(cap-2).marches;
+            for(int i=0;i<3;i++)assertEquals(Kind.WAIT,see(flow,partial).kind);
+            assertEquals(0,flow.submitted);assertEquals(0,flow.nextPreset);assertEquals(0,flow.cansUsed);
+            click(flow,map(cap-1,cap),Kind.OPEN);
+        }
+    }
+    @Test public void fullCounterWithUnreadableRowsDoesNotProveDispatch(){
+        for(Mode mode:Mode.values()){
+            HuntFlow flow=create(mode,1,20);toFormation(flow);click(flow,form(),Kind.DEPLOY);
+            Frame full=map(6,6);full.marches=null;
+            for(int i=0;i<7;i++)assertEquals(Kind.WAIT,see(flow,full).kind);
+            assertEquals(Kind.STOP,see(flow,full).kind);
+            assertEquals(0,flow.submitted);assertEquals(0,flow.nextPreset);
+        }
+    }
     @Test public void ownTaskReturnReopensSearch(){HuntFlow f=create(Mode.BEAST,1,0);toFormation(f);click(f,form(),Kind.DEPLOY);see(f,map(1));assertEquals(1,f.marches.active());see(f,map(1));assertEquals(Kind.WAIT,see(f,map(1)).kind);see(f,map(0));click(f,map(0),Kind.OPEN);assertEquals(0,f.marches.active());}
     Frame typedMap(HuntMarches.Type... types){Frame f=map(types.length);for(int i=0;i<types.length;i++)f.marches[i]=new HuntMarches.Row(0,-1,types[i]);return f;}
     @Test public void bothModesKeepRefillingWithGatherersAndUnchangedTotal(){
@@ -251,7 +280,153 @@ public class HuntFlowTest {
     @Test public void unreadableLevelEventuallyPauses(){HuntFlow f=create(Mode.BEAST,1,0);enter(f,0);assertEquals(Kind.WAIT,see(f,search(Mode.BEAST,-1)).kind);now+=20000;assertEquals(Kind.STOP,see(f,search(Mode.BEAST,-1)).kind);}
     @Test public void failedGestureDoesNotAdvance(){HuntFlow f=create(Mode.BEAST,1,0);see(f,map(0));assertEquals(Kind.OPEN,see(f,map(0)).kind);f.complete(false,now);assertFalse(f.running);assertEquals(0,f.submitted);}
     @Test public void bothModesDeployAfterPresetWithoutTroopData(){for(Mode mode:Mode.values()){HuntFlow f=create(mode,1,0);toFormation(f);Action a=see(f,form());assertEquals(Kind.DEPLOY,a.kind);assertEquals(0,a.preset);assertEquals(0,f.submitted);assertEquals(Kind.WAIT,see(f,form()).kind);}}
-    @Test public void errorBeforeDeployIsStillHandledInBothModes(){for(Mode mode:Mode.values()){HuntFlow f=create(mode,1,0);toFormation(f);click(f,page(Page.ERROR,-1),Kind.DISMISS);assertEquals(Phase.RECOVER,f.phase);assertEquals(0,f.submitted);}}
+    private Frame overflow(){
+        Frame frame=page(Page.ERROR,-1);
+        frame.rejection=Rejection.TROOP_LIMIT;
+        frame.width=1080;frame.height=2400;frame.point(Kind.DISMISS,540,1540);
+        return frame;
+    }
+    @Test public void errorBeforeDeployIsStillHandledInBothModes(){
+        for(Mode mode:Mode.values()){
+            HuntFlow f=create(mode,1,0);toFormation(f);
+            click(f,overflow(),Kind.DISMISS);
+            assertEquals(Phase.RECOVER,f.phase);assertEquals(0,f.submitted);
+        }
+    }
+    @Test public void giantOverflowWaitsBeforeSecondDismissThenStopsWithoutRepeatedBackTaps(){
+        HuntFlow flow=create(Mode.GIANT,1,100);toFormation(flow);click(flow,form(),Kind.DEPLOY);
+        click(flow,overflow(),Kind.DISMISS);
+        long first=now;
+        assertEquals(Kind.WAIT,flow.next(overflow(),now=first+1200).kind);
+        Frame slow=overflow();slow.age=1700;
+        assertEquals(Kind.WAIT,flow.next(slow,now=first+3100).kind);
+        assertEquals(Kind.DISMISS,flow.next(overflow(),now=first+3400).kind);flow.complete(true,now);
+        assertEquals(Kind.WAIT,flow.next(overflow(),now=first+6300).kind);
+        assertEquals(Kind.STOP,flow.next(overflow(),now=first+8100).kind);
+        assertEquals(0,flow.cansUsed);assertEquals(0,flow.submitted);assertEquals(0,flow.nextPreset);
+    }
+    @Test public void giantOverflowNeverUsesMissingOrOutOfBoundsButtons(){
+        HuntFlow f=create(Mode.GIANT,1,0);toFormation(f);
+        for(int x:new int[]{0,-5,1080,1500}){
+            Frame error=overflow();error.point(Kind.DISMISS,x,1500);
+            assertEquals(Kind.WAIT,see(f,error).kind);
+        }
+        click(f,overflow(),Kind.DISMISS);
+    }
+    @Test public void giantOverflowMustNotCountTheSameRejectedPresetForever(){
+        HuntFlow f=new HuntFlow(new Options(Mode.GIANT,8,2,20,18));f.start(now);
+        for(int attempt=0;attempt<2;attempt++){
+            toFormation(f);assertEquals(1,selectedInGame);click(f,form(),Kind.DEPLOY);
+            click(f,overflow(),Kind.DISMISS);click(f,form(),Kind.BACK);
+            assertEquals(attempt==0?Kind.WAIT:Kind.STOP,see(f,map(0)).kind);
+            assertEquals(0,f.submitted);assertEquals(1,f.nextPreset);assertEquals(0,f.cansUsed);
+            now+=3000;
+        }
+    }
+    @Test public void giantRechecksCapacityAndReusesOnlyTheRejectedPreset(){
+        HuntFlow flow=new HuntFlow(new Options(Mode.GIANT,8,2,20,18));flow.start(now);
+        toFormation(flow);assertEquals(1,selectedInGame);click(flow,form(),Kind.DEPLOY);
+        click(flow,overflow(),Kind.DISMISS);
+        Frame beforeClose=form();beforeClose.age=2600;
+        assertEquals(Kind.WAIT,see(flow,beforeClose).kind);
+        Frame unclear=form();unclear.point(Kind.BACK,0,0);
+        assertEquals(Kind.WAIT,see(flow,unclear).kind);
+        click(flow,form(),Kind.BACK);
+        Frame list=page(Page.ALLIANCE,-1);list.width=1080;list.height=2400;list.point(Kind.BACK,65,308);
+        click(flow,list,Kind.BACK);
+        assertEquals(Kind.WAIT,see(flow,map(5,5)).kind);
+        now+=3000;
+        for(int i=0;i<4;i++)assertEquals(Kind.WAIT,see(flow,map(5,5)).kind);
+        assertEquals(0,flow.marches.active());assertEquals(0,flow.submitted);assertEquals(1,flow.nextPreset);
+        toFormation(flow);assertEquals(1,selectedInGame);
+        click(flow,form(),Kind.DEPLOY);see(flow,map(1));
+        assertEquals(1,flow.submitted);assertEquals(4,flow.nextPreset);assertEquals(0,flow.cansUsed);
+    }
+    @Test public void interruptedDismissalUsesFreshPageAndDoesNotRepeatDispatch(){
+        for(boolean delivered:new boolean[]{true,false}){
+            HuntFlow flow=create(Mode.GIANT,1,20);toFormation(flow);click(flow,form(),Kind.DEPLOY);
+            assertEquals(Kind.DISMISS,see(flow,overflow()).kind);
+            flow.suspend(now,delivered);flow.resume(now);
+            if(delivered)assertEquals(Kind.WAIT,see(flow,overflow()).kind);
+            else click(flow,overflow(),Kind.DISMISS);
+            click(flow,form(),Kind.BACK);
+            see(flow,map(0));assertEquals(0,flow.submitted);assertEquals(0,flow.cansUsed);
+            assertEquals(Phase.MAP,flow.phase);
+        }
+    }
+    @Test public void giantTimeoutIsNotACapacityRejection(){
+        HuntFlow flow=create(Mode.GIANT,1,20);toFormation(flow);
+        Frame late=overflow();late.rejection=Rejection.TOO_LATE;late.point(Kind.DISMISS,305,1500);
+        Action cancel=see(flow,late);
+        assertEquals(Kind.DISMISS,cancel.kind);assertTrue(cancel.message.contains("取消"));flow.complete(true,now);
+        assertEquals(Kind.WAIT,see(flow,map(0)).kind);now+=3000;
+        toFormation(flow);click(flow,overflow(),Kind.DISMISS);
+        assertEquals(Kind.WAIT,see(flow,map(0)).kind);assertTrue(flow.running);
+    }
+    @Test public void freshFrameReplacesAnUnsentClickWithoutConsumingAnything(){
+        for(Mode mode:Mode.values()){
+            HuntFlow f=create(mode,1,4);enter(f,0);
+            Frame wrong=search(mode==Mode.GIANT?Mode.BEAST:Mode.GIANT,8);
+            for(int i=0;i<3;i++){
+                assertEquals(Kind.CATEGORY,see(f,wrong).kind);
+                f.discardUnsent(now);
+                assertFalse(f.pending());assertTrue(f.running);
+            }
+            click(f,search(mode,f.options.level),Kind.SEARCH);
+            click(f,page(mode==Mode.GIANT?Page.GIANT:Page.BEAST,f.options.level),Kind.TARGET);
+            if(mode==Mode.GIANT)click(f,page(Page.RALLY,-1),Kind.LAUNCH);
+            click(f,form(),Kind.PRESET);
+            assertEquals(Kind.DEPLOY,see(f,form()).kind);f.discardUnsent(now);
+            assertEquals(0,f.submitted);assertEquals(Phase.SEND,f.phase);
+            click(f,form(),Kind.DEPLOY);
+            assertEquals(Kind.USE,see(f,energy(4,0)).kind);f.discardUnsent(now);
+            assertEquals(0,f.cansUsed);
+            click(f,energy(4,0),Kind.USE);
+            assertEquals(1,f.cansUsed);
+        }
+    }
+    @Test public void repeatedLateTargetsBackOffWithoutChargingOrAdvancing(){
+        for(Mode mode:Mode.values()){
+            HuntFlow flow=create(mode,1,20);
+            Frame late=overflow();late.rejection=Rejection.TOO_LATE;late.point(Kind.DISMISS,305,1500);
+            for(int n=1;n<=2;n++){
+                toFormation(flow);
+                assertTrue(flow.nextScanDelay(now)<500);
+                click(flow,form(),Kind.DEPLOY);
+                assertTrue(flow.nextScanDelay(now)<=500);
+                click(flow,late,Kind.DISMISS);
+                assertTrue(flow.nextScanDelay(now)<500);
+                // A second tap on one sticky dialog is still one rejection.
+                assertEquals(Kind.WAIT,see(flow,late).kind);
+                click(flow,late,Kind.DISMISS);
+                click(flow,form(),Kind.BACK);
+                assertEquals(Kind.WAIT,see(flow,map(0)).kind);
+                assertEquals(Phase.MAP,flow.phase);
+                assertEquals(n==1?2540L:8040L,flow.nextScanDelay(now));
+                assertEquals(0,flow.cansUsed);assertEquals(0,flow.submitted);assertEquals(0,flow.nextPreset);
+                now+=flow.nextScanDelay(now);
+            }
+            toFormation(flow);click(flow,form(),Kind.DEPLOY);
+            see(flow,map(1));assertEquals(1,flow.submitted);assertEquals(1,flow.nextPreset);
+        }
+    }
+    @Test public void rejectionKeepsConfirmedCanBudgetAndDoesNotSpendOnRecovery(){
+        HuntFlow flow=create(Mode.GIANT,1,4);toFormation(flow);click(flow,form(),Kind.DEPLOY);
+        for(int i=0;i<4;i++)click(flow,energy(8-i,10*i),Kind.USE);
+        click(flow,energy(4,40),Kind.CLOSE);
+        click(flow,overflow(),Kind.DISMISS);click(flow,form(),Kind.BACK);
+        see(flow,map(0));now+=3000;toFormation(flow);click(flow,form(),Kind.DEPLOY);
+        assertEquals(Kind.STOP,see(flow,energy(4,0)).kind);
+        assertEquals(4,flow.cansUsed);assertEquals(0,flow.submitted);
+    }
+    @Test public void unknownOrChangedDialogDoesNotAuthorizeAnotherConfirmation(){
+        HuntFlow flow=create(Mode.GIANT,1,20);toFormation(flow);
+        Frame unknown=overflow();unknown.rejection=null;
+        assertEquals(Kind.WAIT,see(flow,unknown).kind);
+        click(flow,overflow(),Kind.DISMISS);
+        Frame changed=overflow();changed.rejection=Rejection.TOO_LATE;
+        assertEquals(Kind.STOP,see(flow,changed).kind);
+    }
     @Test public void confirmedEmptyAfterDeployRetriesOnceWithoutChargingOrAdvancing(){
         for(Mode mode:Mode.values()){
             HuntFlow f=create(mode,1,4);
@@ -310,7 +485,7 @@ public class HuntFlowTest {
         HuntFlow selecting=create(Mode.GIANT,1,100);enter(selecting,0);
         assertEquals(Kind.STOP,see(selecting,energy(232,15)).kind);assertEquals(0,selecting.cansUsed);
     }
-    @Test public void knownErrorReturnsMapWithoutClaimingSuccess(){HuntFlow f=create(Mode.GIANT,1,100);toFormation(f);click(f,form(),Kind.DEPLOY);click(f,page(Page.ERROR,-1),Kind.DISMISS);click(f,form(),Kind.BACK);see(f,map(0));assertEquals(0,f.submitted);assertEquals(0,f.nextPreset);}
+    @Test public void knownErrorReturnsMapWithoutClaimingSuccess(){HuntFlow f=create(Mode.GIANT,1,100);toFormation(f);click(f,form(),Kind.DEPLOY);click(f,overflow(),Kind.DISMISS);click(f,form(),Kind.BACK);see(f,map(0));assertEquals(0,f.submitted);assertEquals(0,f.nextPreset);}
     @Test public void bothModesContinueBeyondPreviousDurationLimits(){
         for(Mode mode:Mode.values())for(int minutes:new int[]{61,241,2880})for(int cans:new int[]{0,100}){
             HuntFlow f=create(mode,1,cans);now+=minutes*60000L;enter(f,0);assertTrue(f.running);

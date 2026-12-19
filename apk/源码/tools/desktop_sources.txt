@@ -28,6 +28,7 @@ cn/local/winterbear/RallyBanner.java
 cn/local/winterbear/RallyOrder.java
 cn/local/winterbear/CountdownDigits.java
 cn/local/winterbear/CountdownVision.java
+cn/local/winterbear/TravelTimeVision.java
 cn/local/winterbear/Matcher.java
 cn/local/winterbear/BearOverlayGuard.java
 cn/local/winterbear/HuntOverlayGuard.java

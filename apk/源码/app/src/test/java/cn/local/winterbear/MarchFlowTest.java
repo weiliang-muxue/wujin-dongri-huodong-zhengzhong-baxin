@@ -517,6 +517,102 @@ public class MarchFlowTest {
         assertEquals(Kind.WAIT,f.next(deploy(),6100).kind);assertEquals(MarchFlow.Phase.RETURN_LIST,f.phase);
         assertEquals(Kind.BACK,f.next(deploy(),7200).kind);assertEquals(0,f.submitted);assertEquals(0,f.nextPreset);
     }
+    private static MarchFlow waitingToSend(int seconds,long age){
+        MarchFlow f=flow();enter(f,5);
+        BearFlow.Frame row=timed(seconds);row.ageMillis=age;
+        assertEquals(Kind.JOIN,f.next(row,3000).kind);f.complete(true,3100);
+        assertEquals(Kind.PRESET,f.next(deploy(),4400).kind);f.complete(true,4500);
+        return f;
+    }
+    @Test public void travelTimeUsesSelectedTeamAndSubtractsRecognitionAndSetup(){
+        for(int seconds:new int[]{8,10,11,14,16,35,65}){
+            for(int delay:new int[]{0,1,800,1500}){
+                MarchFlow f=waitingToSend(seconds+5,delay);
+                BearFlow.Frame confirmed=deploy();confirmed.travelSeconds=seconds;
+                BearFlow.Decision decision=f.next(confirmed,6000);
+                if(delay==0)assertEquals(Kind.DEPLOY,decision.kind);
+                else{
+                    assertEquals(Kind.WAIT,decision.kind);assertEquals(MarchFlow.Phase.RETURN_LIST,f.phase);
+                    assertEquals(Kind.BACK,f.next(deploy(),6500).kind);f.complete(true,6580);
+                    assertEquals(1300,f.next(timed(14,83),7450).y);
+                    assertEquals(0,f.submitted);assertEquals(0,f.nextPreset);assertEquals(0,f.selectedPreset());
+                }
+            }
+        }
+    }
+    @Test public void deadlineIsCheckedAgainAtGestureDispatch(){
+        MarchFlow f=waitingToSend(19,0);
+        BearFlow.Frame confirmed=deploy();confirmed.travelSeconds=14;
+        assertEquals(Kind.DEPLOY,f.next(confirmed,5750).kind);
+        assertTrue(f.pendingInTime(6000));assertFalse(f.pendingInTime(6001));
+        f.deferPending();assertEquals(Kind.WAIT,f.next(confirmed,6300).kind);
+        assertEquals(MarchFlow.Phase.RETURN_LIST,f.phase);assertEquals(0,f.submitted);
+    }
+    @Test public void fastFollowReceivesNewPagesAndStillRequiresTheRightHighlight(){
+        MarchFlow f=flow();enter(f,4);
+        assertEquals(Kind.JOIN,f.next(timed(32),2300).kind);f.complete(true,2370);
+        assertEquals(Kind.WAIT,f.next(deploy(),2570).kind);
+        assertEquals(Kind.PRESET,f.next(deploy(),2770).kind);f.complete(true,2840);
+        assertEquals(Kind.WAIT,f.next(deploy(1),3180).kind);
+        assertEquals(Kind.DEPLOY,f.next(deploy(),3580).kind);f.complete(true,3650);
+        assertEquals(Kind.WAIT,f.next(list(),4130).kind);assertEquals(1,f.submitted);
+    }
+    @Test public void staleTimeDialogAndInvalidCancelDoNotAuthorizeRecovery(){
+        MarchFlow f=flow();atVerify(f);
+        BearFlow.Frame old=late();old.ageMillis=1500;
+        assertEquals(Kind.WAIT,f.next(old,6600).kind);
+        BearFlow.Frame missing=late();missing.cancelY=0;
+        assertEquals(Kind.WAIT,f.next(missing,7100).kind);
+        missing=late();missing.screenWidth=300;
+        assertEquals(Kind.WAIT,f.next(missing,7750).kind);
+        assertEquals(Kind.NAVIGATE,f.next(late(),8300).kind);f.complete(true,8400);
+        assertEquals(Kind.WAIT,f.next(old,11700).kind);
+        assertEquals(Kind.PAUSE,f.next(overflow(),12200).kind);
+        assertEquals(0,f.submitted);assertEquals(0,f.nextPreset);
+    }
+    @Test public void travelTimeMustBelongToConfirmedTeamNotPreviousSelection(){
+        MarchFlow f=waitingToSend(20,0);
+        BearFlow.Frame old=deploy(1);old.travelSeconds=60;
+        assertEquals(Kind.WAIT,f.next(old,5100).kind);
+        BearFlow.Frame fresh=deploy();fresh.travelSeconds=11;
+        assertEquals(Kind.DEPLOY,f.next(fresh,5650).kind);
+    }
+    @Test public void unreadableTravelGetsFreshRetryAndNeverAuthorizesBlindDeploy(){
+        for(int unknown:new int[]{0,-1}){
+            MarchFlow f=waitingToSend(21,0);
+            BearFlow.Frame unclear=deploy();unclear.travelSeconds=unknown;
+            assertEquals(Kind.WAIT,f.next(unclear,5200).kind);assertFalse(f.pending());
+            BearFlow.Frame same=deploy();same.travelSeconds=unknown;same.ageMillis=600;
+            assertEquals(Kind.WAIT,f.next(same,5800).kind);assertEquals(MarchFlow.Phase.SEND,f.phase);
+            assertEquals(Kind.WAIT,f.next(unclear,6200).kind);assertEquals(MarchFlow.Phase.RETURN_LIST,f.phase);
+            assertEquals(0,f.submitted);assertEquals(0,f.nextPreset);
+            f=waitingToSend(25,0);
+            assertEquals(Kind.WAIT,f.next(unclear,5200).kind);
+            assertEquals(Kind.DEPLOY,f.next(deploy(),5700).kind);
+        }
+    }
+    @Test public void leaderTimeWarningCancelsWithoutAdvancingFollowingTeam(){
+        for(boolean parallel:new boolean[]{false,true}){
+            MarchFlow f=proactive(parallel);openRallyDialog(f,2);
+            assertEquals(Kind.NAVIGATE,f.next(rallyDialog(),3600).kind);f.complete(true,3700);
+            assertEquals(Kind.PRESET,f.next(deploy(1),4600).kind);f.complete(true,4700);
+            assertEquals(Kind.DEPLOY,f.next(deploy(1),5600).kind);f.complete(true,5700);
+            BearFlow.Decision cancel=f.next(late(),6700);
+            assertEquals(Kind.NAVIGATE,cancel.kind);assertEquals(310,cancel.x);f.complete(true,6800);
+            assertEquals(Kind.BACK,f.next(deploy(1),7800).kind);f.complete(true,7900);
+            assertEquals(Kind.WAIT,f.next(map(2),8800).kind);
+            assertEquals(0,f.submitted);assertEquals(0,f.nextPreset);assertTrue(f.running);
+            if(parallel){
+                assertFalse(f.enabled[1]);
+                assertEquals(Kind.WAIT,f.next(map(2),9500).kind);
+                assertEquals(Kind.NAVIGATE,f.next(map(2),10200).kind);
+            }else{
+                assertEquals(Kind.WAIT,f.next(proactiveTarget(),9800).kind);
+                assertEquals(Kind.WAIT,f.next(proactiveTarget(),20000).kind);
+                assertEquals(Kind.NAVIGATE,f.next(proactiveTarget(),20500).kind);
+            }
+        }
+    }
     @Test public void latePopupCancelsReturnsAndUsesSameUnsentPresetOnDifferentRally(){
         MarchFlow f=flow();enter(f,5);f.next(list(),3000);f.complete(true,3100);f.next(deploy(),4400);f.complete(true,4500);f.next(deploy(),5300);f.complete(true,5400);
         BearFlow.Decision cancel=f.next(late(),6700);assertEquals(Kind.NAVIGATE,cancel.kind);assertEquals(310,cancel.x);f.complete(true,6800);
@@ -557,7 +653,7 @@ public class MarchFlowTest {
     static BearFlow.Frame hidden(){BearFlow.Frame f=map(-1);f.marchHidden=true;return f;}
     static BearFlow.Frame list(){BearFlow.Frame f=new BearFlow.Frame();f.header=true;f.rallyList=true;f.backX=60;f.backY=300;f.rows.add(new BearFlow.Row(0,900,700,true,60));return f;}
     static BearFlow.Frame deploy(){return deploy(0);}
-    static BearFlow.Frame deploy(int active){BearFlow.Frame f=new BearFlow.Frame();f.activePreset=active;f.formation=true;f.deploy=true;f.deployX=800;f.deployY=2200;f.backX=60;f.backY=300;java.util.Arrays.fill(f.savedPreset,true);return f;}
+    static BearFlow.Frame deploy(int active){BearFlow.Frame f=new BearFlow.Frame();f.activePreset=active;f.formation=true;f.deploy=true;f.travelSeconds=8;f.deployX=800;f.deployY=2200;f.backX=60;f.backY=300;java.util.Arrays.fill(f.savedPreset,true);return f;}
     static void enter(MarchFlow f,int used){assertEquals(Kind.WAIT,f.next(map(used),1000).kind);assertEquals(Kind.NAVIGATE,f.next(map(used),1600).kind);f.complete(true,1700);}
     static void sendFromList(MarchFlow f,long t,int preset){
         assertEquals(Kind.JOIN,f.next(list(),t).kind);f.complete(true,t+100);

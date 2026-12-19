@@ -99,6 +99,7 @@ public final class BearSessionReplayCheck {
         }
         Frame follower=read("516",Phase.SEND,0,inset);
         require(follower.formation&&follower.deploy&&follower.activePreset==1,"Follow team "+size);
+        require(follower.travelSeconds==14,"Follow time "+size+" got "+follower.travelSeconds);
         System.out.println("Layout passed "+size);
     }
     private void verifyLists(){

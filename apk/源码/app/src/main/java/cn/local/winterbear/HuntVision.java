@@ -22,6 +22,28 @@ final class HuntVision implements AutoCloseable {
     private final Map<String,Mat> mapColors=new HashMap<>();
     private final Map<String,Mat> tabLabels=new java.util.LinkedHashMap<>();
     private final Numbers numbers;
+    // Only static level fields may reuse OCR. A new tab, target, dialog and
+    // all timers/counters still need live evidence on every frame.
+    static final class LevelReader implements Numbers {
+        private final Numbers ocr;
+        private int[] previous;
+        private int width;
+        private String result;
+        LevelReader(Numbers ocr){this.ocr=ocr;}
+        @Override public String text(Bitmap image,Rect region){
+            int w=region.width(),h=region.height();
+            if(w<=0||h<=0||region.left<0||region.top<0||region.right>image.getWidth()||region.bottom>image.getHeight())return "";
+            if(w>512||h>192)return ocr.text(image,region);
+            int[] pixels=new int[w*h];
+            image.getPixels(pixels,0,w,region.left,region.top,w,h);
+            if(width==w&&java.util.Arrays.equals(previous,pixels))return result;
+            String text=ocr.text(image,region);
+            int level=number(text);
+            if(level>=1&&level<=99){previous=pixels;width=w;result=text;}
+            return text;
+        }
+    }
+    private final LevelReader searchLevel,targetLevel;
     private final FeedbackVision feedback;
     private final HuntGlyphs glyphs;
     private final MarchCounterVision marchDigits;
@@ -31,6 +53,7 @@ final class HuntVision implements AutoCloseable {
     HuntVision(Config config,Numbers numbers){this(config.assets(),numbers,config);}
     private HuntVision(FeedbackVision.Assets assets,Numbers numbers,Config config){
         this.numbers=numbers;this.config=config;feedback=new FeedbackVision(assets);glyphs=new HuntGlyphs(assets);marchDigits=new MarchCounterVision(assets);
+        searchLevel=new LevelReader(numbers);targetLevel=new LevelReader(numbers);
         String[] names={"back","level_label","map_search","map_city","search","tab_beast","tab_giant","selection","level_minus","level_plus","rally_action","attack_action","rally_title","rally_start","formation","deploy","deploy_button","march","queue_title","queue_idle","queue_field","queue_hide","queue_show","energy_title","energy_label","energy_can","energy_use","energy_close","flag0","flag1","flag2","flag3","flag4","flag5"};
         for(String name:names)try(InputStream in=assets.open(name.equals("deploy_button")?"reference/deploy.png":(name.equals("back")?"reference/":"hunt/")+name+".png")){
             Bitmap b=BitmapFactory.decodeStream(in);Mat rgba=new Mat(),gray=new Mat();
@@ -123,8 +146,11 @@ final class HuntVision implements AutoCloseable {
         return null;
     }
     private String read(Bitmap image,double scale,int l,int t,int r,int b){
+        return read(image,scale,l,t,r,b,numbers);
+    }
+    private String read(Bitmap image,double scale,int l,int t,int r,int b,Numbers reader){
         Rect region=new Rect(Math.max(0,(int)Math.floor(l*scale)),Math.max(0,(int)Math.floor(t*scale)),Math.min(image.getWidth(),(int)Math.ceil(r*scale)),Math.min(image.getHeight(),(int)Math.ceil(b*scale)));
-        return region.width()>0&&region.height()>0?numbers.text(image,region):"";
+        return region.width()>0&&region.height()>0?reader.text(image,region):"";
     }
     private void point(Frame f,Kind k,Point p,double s){if(p!=null)f.point(k,(int)Math.round(p.x*s),(int)Math.round(p.y*s));}
     private boolean green(Mat color,Point p){if(p==null)return false;int x=(int)Math.round(p.x-28*VisualAnchor.scale(p)),y=(int)Math.round(p.y);if(x<0||y<0||x>=color.cols()||y>=color.rows())return false;double[] v=color.get(y,x);return v!=null&&v[1]>v[0]*1.25&&v[1]>v[2]*1.1;}
@@ -140,7 +166,7 @@ final class HuntVision implements AutoCloseable {
         }
         return total==12&&orange>=9;
     }
-    Frame navigation(Bitmap image){return observe(image,Mode.GIANT,true,false);}
+    Frame navigation(Bitmap image){return observe(image,Mode.GIANT,true,Phase.MAP);}
     MarchPanel mapPanel(Bitmap image){
         if(!ReferenceLayout.supported(image.getWidth(),image.getHeight()))return null;
         int rows=(int)Math.round(image.getHeight()*540.0/image.getWidth());
@@ -164,28 +190,116 @@ final class HuntVision implements AutoCloseable {
         if(MarchPanel.drawerTabBand(small)!=null)return locateMarchPanel(image,gray,small);
         return MarchPanel.uncertain();
     }
-    Frame observe(Bitmap image,Mode mode){return observe(image,mode,false,false);}
-    Frame verifyDispatch(Bitmap image,Mode mode){return observe(image,mode,false,true);}
-    private Frame observe(Bitmap image,Mode mode,boolean navigation,boolean verifying){
+    Frame observe(Bitmap image,Mode mode){return observe(image,mode,Phase.MAP);}
+    Frame verifyDispatch(Bitmap image,Mode mode){return observe(image,mode,Phase.VERIFY);}
+    Frame observe(Bitmap image,Mode mode,Phase phase){return observe(image,mode,false,phase);}
+    private boolean readRejection(Mat gray,Mat rgba,Frame frame){
+        BearFlow.Frame error=new BearFlow.Frame();
+        feedback.observeErrors(gray,rgba,error,frame.width,frame.height);
+        if(!error.troopOverflow&&!error.rallyTooLate)return false;
+        frame.page=Page.ERROR;
+        frame.rejection=error.rallyTooLate?Rejection.TOO_LATE:Rejection.TROOP_LIMIT;
+        frame.point(Kind.DISMISS,error.rallyTooLate?error.cancelX:error.dialogOkX,error.rallyTooLate?error.cancelY:error.dialogOkY);
+        return true;
+    }
+    /** After a confirmed rejection, a fresh, verified Back target is all the
+     * controller can use. Avoid searching for every possible modal first. */
+    private boolean returnPage(Mat gray,Frame f,double scale){
+        Point back=unique(gray,"back",0,0,150,gray.rows()/2);
+        if(back==null)return false;
+        if(near(gray,"header",back,12,-32,170,32,false)!=null){
+            f.page=Page.ALLIANCE;
+        }else{
+            Point form=near(gray,"formation",back,10,123,145,201,false);
+            if(form==null||!PresetHighlight.hasLeadingPair(i->flagNear(gray,form,i,scale)!=null))return false;
+            f.page=Page.FORMATION;
+        }
+        point(f,Kind.BACK,back,scale);
+        return true;
+    }
+    private Point blueDeploy(Mat gray,Mat color){
+        Point found=null;
+        for(org.opencv.core.Rect area:buttonSurfaces(color,true)){
+            int x=Math.max(area.x,220),y=Math.max(area.y,gray.rows()/2);
+            int right=area.x+area.width,bottom=area.y+area.height;
+            if(right<=x||bottom<=y)continue;
+            Point p=unique(gray,"deploy_button",x,y,right,bottom);
+            if(p==null)p=unique(gray,"deploy",x,y,right,bottom);
+            if(p==null||!blueButtonFill(color,p))continue;
+            if(found!=null)return null;
+            found=p;
+        }
+        return found;
+    }
+    private boolean readFormation(Bitmap image,Mat gray,Mat color,Frame f,double s,Point form,Point back,boolean fast){
+        int rows=gray.rows();
+        Point deploy=fast?blueDeploy(gray,color):unique(gray,"deploy",220,rows/2,540,rows);
+        // The larger sample retains context when scaling has blurred the text.
+        if(!fast&&deploy==null)deploy=unique(gray,"deploy_button",220,rows/2,540,rows);
+        if(deploy==null)return false;
+        int flags=0;
+        for(int i=0;i<f.presets.length;i++){
+            Point flag=flagNear(gray,form,i,s);
+            if(flag!=null){flags++;f.presets[i]=true;f.flags[i]=new int[]{(int)Math.round(flag.x*s),(int)Math.round(flag.y*s)};}
+        }
+        if(flags<2)return false;
+        PresetHighlight active=PresetHighlight.read(image,f.presets,i->f.flags[i][0],i->f.flags[i][1]);
+        f.activePreset=active.slot;
+        if(active.slot>=0){f.presets[active.slot]=true;f.flags[active.slot]=new int[]{active.x,active.y};}
+        f.page=Page.FORMATION;point(f,Kind.DEPLOY,deploy,s);
+        point(f,Kind.BACK,back,s);
+        int redY=(int)Math.round(deploy.y+27*VisualAnchor.scale(deploy)),redX=(int)Math.round(deploy.x+8*VisualAnchor.scale(deploy));
+        double[] red=redY>=0&&redX>=0&&redY<rows&&redX<540?color.get(redY,redX):null;
+        f.lowEnergy=red!=null&&red[0]>red[1]*1.4;
+        return true;
+    }
+    private Frame observe(Bitmap image,Mode mode,boolean navigation,Phase phase){
         Frame f=new Frame();int w=image.getWidth(),h=image.getHeight();f.width=w;f.height=h;if(!ReferenceLayout.supported(w,h))return f;
-        double s=w/540.;int rows=(int)Math.round(h/s),delta=rows-1200;
+        double s=w/540.;int rows=(int)Math.round(h/s);
         Mat rgba=new Mat(),small=new Mat(),gray=new Mat();
         try{
             Utils.bitmapToMat(image,rgba);Imgproc.resize(rgba,small,new Size(540,rows),0,0,Imgproc.INTER_AREA);Imgproc.cvtColor(small,gray,Imgproc.COLOR_RGBA2GRAY);
+            // The map and the alliance header can still match behind a dimmed dialog.
+            boolean searching=phase==Phase.SEARCH||phase==Phase.RESULT;
+            boolean checkFirst=searching||phase==Phase.RALLY||phase==Phase.FORMATION||phase==Phase.SEND
+                    ||phase==Phase.VERIFY||phase==Phase.RECOVER;
+            if(checkFirst&&readRejection(gray,small,f))return f;
+            if(searching){
+                // An open target can leave the entire search drawer visible.
+                if(observeTarget(image,s,gray,small,f))return f;
+                if(phase==Phase.SEARCH&&observeSearch(image,s,gray,small,f,mode))return f;
+            }
+            if(phase==Phase.RECOVER&&returnPage(gray,f,s))return f;
+            // The pending giant launch has only one legal target. Check the
+            // title/button pair before searching for unrelated pages. The
+            // button must be undimmed to take this shortcut.
+            if(phase==Phase.RALLY&&launchWindow(gray,small,f,s))return f;
+            if(phase==Phase.FORMATION||phase==Phase.SEND){
+                // An undimmed deploy button, Back, formation label and two
+                // flags must agree before skipping the map and modal searches.
+                Point arrow=unique(gray,"back",0,0,150,rows/2);
+                Point anchor=arrow==null?null:near(gray,"formation",arrow,10,123,145,201,false);
+                if(anchor!=null&&PresetHighlight.hasLeadingPair(i->flagNear(gray,anchor,i,s)!=null)
+                        &&readFormation(image,gray,small,f,s,anchor,arrow,true))return f;
+            }
             // Most loop frames are the map. Identify its two independent controls
             // before searching every modal/page pyramid. The opaque bottom bar's
             // color rejects dimmed dialog backdrops. The translucent search icon
             // uses shape, since the moving terrain changes its background color.
-            FieldMap map=fieldMap(image,gray,small,rows,!navigation);
+            // On return only confirm the map. The next two MAP frames must
+            // independently establish capacity before another hunt can start.
+            boolean readQueue=!navigation&&phase!=Phase.RECOVER;
+            FieldMap map=fieldMap(image,gray,small,rows,readQueue);
             if(map!=null){
                 f.page=Page.MAP;point(f,Kind.OPEN,map.search,s);
-                if(!navigation){
+                if(readQueue){
                     readMarchPanel(image,s,gray,map.panel,f);
-                    if(verifying && !f.queueDrawer && f.used<0)
+                    if(phase==Phase.VERIFY && !f.queueDrawer && f.used<0)
                         point(f,Kind.SHOW_QUEUE,unique(gray,"queue_show",0,rows/4,70,rows*3/4),s);
                 }
                 return f;
             }
+            if(!checkFirst&&readRejection(gray,small,f))return f;
             Point back=hit(gray,"back",0,0,150,rows/2);
             if(back!=null&&hit(gray,"header",0,0,420,rows/2)!=null){
                 f.page=Page.ALLIANCE;point(f,Kind.BACK,back,s);return f;
@@ -193,8 +307,8 @@ final class HuntVision implements AutoCloseable {
             // A clear search drawer has three independent, unobscured controls.
             // Check it before unrelated modal pyramids, without treating the
             // dimmed/covered drawer behind a target card as the foreground page.
-            if(observeTarget(image,s,gray,small,f))return f;
-            if(observeSearch(image,s,gray,small,f,mode))return f;
+            if(!searching&&observeTarget(image,s,gray,small,f))return f;
+            if(phase!=Phase.SEARCH&&observeSearch(image,s,gray,small,f,mode))return f;
             Point title=unique(gray,"energy_title",50,60,510,rows-250);
             Point label=title==null?null:near(gray,"energy_label",title,-160,30,-25,105,false);
             if(title!=null&&label!=null&&label.y-title.y>35*VisualAnchor.scale(title)&&label.y-title.y<100*VisualAnchor.scale(title)){
@@ -212,41 +326,54 @@ final class HuntVision implements AutoCloseable {
                 java.util.regex.Matcher m=Pattern.compile("^([0-9]{1,4})[/／]200$").matcher(energy);if(m.matches())f.energy=Integer.parseInt(m.group(1));
                 point(f,Kind.CLOSE,close,s);return f;
             }
-            BearFlow.Frame error=new BearFlow.Frame();feedback.observeErrors(gray,error,w,h);
-            if(error.troopOverflow||error.rallyTooLate){f.page=Page.ERROR;f.point(Kind.DISMISS,error.rallyTooLate?error.cancelX:error.dialogOkX,error.rallyTooLate?error.cancelY:error.dialogOkY);return f;}
-            // The title and blue button both say 发起集结. Resolve the pair by
-            // their relationship instead of requiring the title text to be unique.
-            Point rallyTitle=null,launch=null;int rallyPairs=0;
-            for(VisualLocator.Match m:VisualLocator.findAdaptive(gray,templates.get("rally_title"),new org.opencv.core.Rect(40,100,480,Math.max(0,rows-350)),.88,4,true)){
-                Point candidate=VisualAnchor.from(m,templates.get("rally_title"));
-                Point button=near(gray,"rally_start",candidate,-120,230,120,410,true);
-                if(button!=null){rallyTitle=candidate;launch=button;rallyPairs++;}
+            if(observeRally(gray,small,f,s,phase==Phase.RALLY))return f;
+            Point form=formation(gray,rows,s);
+            // After rejection the deploy control may be disabled. The formation
+            // label + leading flags identify this page, but authorize only Back.
+            if(phase==Phase.RECOVER&&form!=null){
+                f.page=Page.FORMATION;
+                point(f,Kind.BACK,unique(gray,"back",0,0,150,(int)form.y-110),s);
+                return f;
             }
-            if(rallyPairs!=1){rallyTitle=null;launch=null;}
-            if(rallyTitle!=null&&launch!=null&&launch.y-rallyTitle.y>240*VisualAnchor.scale(rallyTitle)&&launch.y-rallyTitle.y<400*VisualAnchor.scale(rallyTitle)){f.page=Page.RALLY;point(f,Kind.LAUNCH,launch,s);point(f,Kind.BACK,near(gray,"energy_close",rallyTitle,180,-30,250,30,false),s);return f;}
-            Point form=formation(gray,rows,s),deploy=unique(gray,"deploy",220,rows/2,540,rows);
-            // Existing bear button sample includes more context around the text.
-            // Use it only on a verified formation page when the smaller glyph
-            // sample loses strokes during downsampling; keep the same threshold.
-            if(form!=null&&deploy==null)deploy=unique(gray,"deploy_button",220,rows/2,540,rows);
-            if(form!=null&&deploy!=null){
-                int flags=0;
-                for(int i=0;i<f.presets.length;i++){
-                    Point flag=flagNear(gray,form,i,s);
-                    if(flag!=null){flags++;f.presets[i]=true;f.flags[i]=new int[]{(int)Math.round(flag.x*s),(int)Math.round(flag.y*s)};}
-                }
-                if(flags>=2){
-                    PresetHighlight active=PresetHighlight.read(image,f.presets,i->f.flags[i][0],i->f.flags[i][1]);
-                    f.activePreset=active.slot;
-                    if(active.slot>=0){f.presets[active.slot]=true;f.flags[active.slot]=new int[]{active.x,active.y};}
-                    f.page=Page.FORMATION;point(f,Kind.DEPLOY,deploy,s);
-                    point(f,Kind.BACK,unique(gray,"back",0,0,150,(int)form.y-110),s);
-                    int redY=(int)Math.round(deploy.y+27*VisualAnchor.scale(deploy)),redX=(int)Math.round(deploy.x+8*VisualAnchor.scale(deploy));
-                    double[] red=redY>=0&&redX>=0&&redY<rows&&redX<540?small.get(redY,redX):null;f.lowEnergy=red!=null&&red[0]>red[1]*1.4;return f;
-                }
-            }
+            if(form!=null)readFormation(image,gray,small,f,s,form,unique(gray,"back",0,0,150,(int)form.y-110),false);
             return f;
         }finally{rgba.release();small.release();gray.release();}
+    }
+    private boolean launchWindow(Mat gray,Mat color,Frame f,double s){
+        Point launch=null;
+        for(org.opencv.core.Rect area:buttonSurfaces(color,true)){
+            Point button=unique(gray,"rally_start",area.x,area.y,area.x+area.width,area.y+area.height);
+            if(button==null||!blueButtonFill(color,button))continue;
+            Point title=near(gray,"rally_title",button,-125,-430,125,-215,true);
+            if(title==null||Math.abs(button.x-title.x)>55*VisualAnchor.scale(title)
+                    ||button.y-title.y<=240*VisualAnchor.scale(title)
+                    ||button.y-title.y>=400*VisualAnchor.scale(title))continue;
+            if(launch!=null)return false;
+            launch=button;
+        }
+        if(launch==null)return false;
+        f.page=Page.RALLY;point(f,Kind.LAUNCH,launch,s);
+        return true;
+    }
+    private boolean observeRally(Mat gray,Mat color,Frame f,double s,boolean launching){
+        // Both labels say 发起集结. Only a unique pair in the expected vertical
+        // order is usable. A title on its own is never a tap target.
+        Point title=null,launch=null;
+        org.opencv.core.Rect area=new org.opencv.core.Rect(40,100,480,Math.max(0,gray.rows()-350));
+        Mat heading=templates.get("rally_title");
+        for(VisualLocator.Match m:VisualLocator.findAdaptive(gray,heading,area,.88,4,true)){
+            Point candidate=VisualAnchor.from(m,heading);
+            Point button=near(gray,"rally_start",candidate,-120,230,120,410,true);
+            if(button==null)continue;
+            if(launch!=null)return false;
+            title=candidate;launch=button;
+        }
+        if(title==null||launch.y-title.y<=240*VisualAnchor.scale(title)
+                ||launch.y-title.y>=400*VisualAnchor.scale(title))return false;
+        if(launching&&!blueButtonFill(color,launch))return false;
+        f.page=Page.RALLY;point(f,Kind.LAUNCH,launch,s);
+        if(!launching)point(f,Kind.BACK,near(gray,"energy_close",title,180,-30,250,30,false),s);
+        return true;
     }
     private boolean observeTarget(Bitmap image,double scale,Mat gray,Mat rgba,Frame f){
         // Target cards can leave all search controls visible behind them.
@@ -266,49 +393,59 @@ final class HuntVision implements AutoCloseable {
         if(prefix==null||!orangeAction(rgba,action))return false;
         f.page=rally!=null?Page.GIANT:Page.BEAST;point(f,Kind.TARGET,action,scale);
         double q=VisualAnchor.scale(prefix);
-        f.level=glyphs.level(image,scale,(int)Math.round(prefix.x+templates.get("level_label").cols()*q/2.),(int)Math.round(prefix.y),q,numbers);
+        f.level=glyphs.level(image,scale,(int)Math.round(prefix.x+templates.get("level_label").cols()*q/2.),(int)Math.round(prefix.y),q,targetLevel);
         f.point(Kind.BACK,(int)(Math.max(8,action.x-250*q)*scale),(int)((prefix.y-70*q)*scale));return true;
     }
-    private boolean observeSearch(Bitmap image,double scale,Mat gray,Mat rgba,Frame f,Mode mode){
-        Mat rgb=new Mat();
-        try{
-            Imgproc.cvtColor(rgba,rgb,Imgproc.COLOR_RGBA2RGB);
-            java.util.List<VisualLocator.Match> searchMatches=VisualLocator.findAdaptive(gray,templates.get("search"),
-                    new org.opencv.core.Rect(0,gray.rows()/2,gray.cols(),gray.rows()-gray.rows()/2),.88,2,true,
-                    m->blueSearchFill(rgb,VisualAnchor.from(m,templates.get("search"))));
-            Point search=searchMatches.size()==1?VisualAnchor.from(searchMatches.get(0),templates.get("search")):null;
-            if(search==null)return false;
-            // Plus/minus change between blue and grey at the level limits.
-            // Match their shape; the search button already confirms foreground colour.
-            Point less=near(gray,"level_minus",search,-270,-165,-155,-75,false);
-            Point more=near(gray,"level_plus",search,35,-165,145,-75,false);
-            double q=VisualAnchor.scale(search);
-            if(less==null||more==null||Math.abs(less.y-more.y)>12*q)return false;
-            org.opencv.core.Rect band=VisualAnchor.near(search,0,-255,1,-150);
-            // The row's vertical relationship is retained, but its entire visible
-            // width is searched. Seasonal entries may appear/disappear/reorder.
-            band.x=0;band.width=gray.cols();
-            Map<String,VisualTabStrip.Tab> tabs=VisualTabStrip.find(gray,tabLabels,band,
-                    templates.get("selection"),templates.get("selection_right"),.88);
-            if(tabs.isEmpty())return false;
-            VisualTabStrip.Tab beast=tabs.get("beast"),giant=tabs.get("giant");
-            if(beast!=null&&giant!=null&&Math.abs(beast.label.y-giant.label.y)>20*q)return false;
-            f.page=Page.SEARCH;point(f,Kind.SEARCH,search,scale);
-            VisualTabStrip.Tab desired=mode==Mode.GIANT?giant:beast;
-            if(desired!=null)point(f,Kind.CATEGORY,desired.label,scale);
-            boolean b=beast!=null&&beast.selected,g=giant!=null&&giant.selected;
-            if(b!=g)f.category=b?Mode.BEAST.ordinal():Mode.GIANT.ordinal();
-            org.opencv.core.Rect value=VisualAnchor.near(VisualAnchor.at(search,less.x,less.y),373,-19,436,13);
-            // Only read the level after the requested tab is confirmed selected.
-            // Otherwise this could read the previous category's level needlessly.
-            if(f.category==mode.ordinal())f.level=number(read(image,scale,value.x,value.y,value.x+value.width,value.y+value.height));
-            point(f,Kind.LESS,less,scale);point(f,Kind.MORE,more,scale);
-            double tabY=tabs.values().iterator().next().label.y;
-            f.point(Kind.BACK,(int)(search.x*scale),(int)(Math.max(30,tabY-200*q)*scale));
-            return true;
-        }finally{rgb.release();}
+    private Point searchButton(Mat gray,Mat rgba){
+        Point found=null;
+        for(org.opencv.core.Rect area:buttonSurfaces(rgba,true)){
+            if(area.y+area.height<gray.rows()/2)continue;
+            Point p=unique(gray,"search",area.x,Math.max(area.y,gray.rows()/2),area.x+area.width,area.y+area.height);
+            if(p==null||!blueButtonFill(rgba,p))continue;
+            if(found!=null)return null;
+            found=p;
+        }
+        if(found!=null)return found;
+        // Keep the wide scan for patterned buttons without a solid contour.
+        Mat label=templates.get("search");
+        java.util.List<VisualLocator.Match> hits=VisualLocator.findAdaptive(gray,label,
+                new org.opencv.core.Rect(0,gray.rows()/2,gray.cols(),gray.rows()-gray.rows()/2),.88,2,true,
+                m->blueButtonFill(rgba,VisualAnchor.from(m,label)));
+        return hits.size()==1?VisualAnchor.from(hits.get(0),label):null;
     }
-    private boolean blueSearchFill(Mat rgb,Point label){
+    private boolean observeSearch(Bitmap image,double scale,Mat gray,Mat rgba,Frame f,Mode mode){
+        Point search=searchButton(gray,rgba);
+        if(search==null)return false;
+        // Plus/minus change between blue and grey at the level limits.
+        // Match their shape; the search button already confirms foreground colour.
+        Point less=near(gray,"level_minus",search,-270,-165,-155,-75,false);
+        Point more=near(gray,"level_plus",search,35,-165,145,-75,false);
+        double q=VisualAnchor.scale(search);
+        if(less==null||more==null||Math.abs(less.y-more.y)>12*q)return false;
+        org.opencv.core.Rect band=VisualAnchor.near(search,0,-255,1,-150);
+        // The row's vertical relationship is retained, but its entire visible
+        // width is searched. Seasonal entries may appear/disappear/reorder.
+        band.x=0;band.width=gray.cols();
+        Map<String,VisualTabStrip.Tab> tabs=VisualTabStrip.find(gray,tabLabels,band,
+                templates.get("selection"),templates.get("selection_right"),.88);
+        if(tabs.isEmpty())return false;
+        VisualTabStrip.Tab beast=tabs.get("beast"),giant=tabs.get("giant");
+        if(beast!=null&&giant!=null&&Math.abs(beast.label.y-giant.label.y)>20*q)return false;
+        f.page=Page.SEARCH;point(f,Kind.SEARCH,search,scale);
+        VisualTabStrip.Tab desired=mode==Mode.GIANT?giant:beast;
+        if(desired!=null)point(f,Kind.CATEGORY,desired.label,scale);
+        boolean b=beast!=null&&beast.selected,g=giant!=null&&giant.selected;
+        if(b!=g)f.category=b?Mode.BEAST.ordinal():Mode.GIANT.ordinal();
+        org.opencv.core.Rect value=VisualAnchor.near(VisualAnchor.at(search,less.x,less.y),373,-19,436,13);
+        // Only read the level after the requested tab is confirmed selected.
+        // Otherwise this could read the previous category's level needlessly.
+        if(f.category==mode.ordinal())f.level=number(read(image,scale,value.x,value.y,value.x+value.width,value.y+value.height,searchLevel));
+        point(f,Kind.LESS,less,scale);point(f,Kind.MORE,more,scale);
+        double tabY=tabs.values().iterator().next().label.y;
+        f.point(Kind.BACK,(int)(search.x*scale),(int)(Math.max(30,tabY-200*q)*scale));
+        return true;
+    }
+    private boolean blueButtonFill(Mat rgb,Point label){
         // Validate the solid button fill away from glyph edges. Comparing each
         // text pixel's RGB would reintroduce sensitivity to 1 px raster changes.
         double q=VisualAnchor.scale(label);int clear=0;
@@ -325,10 +462,14 @@ final class HuntVision implements AutoCloseable {
         else TrapCardVision.dialog(rgba,gray,templates,f);
     }
     static java.util.List<org.opencv.core.Rect> orangeButtons(Mat rgba){
+        return buttonSurfaces(rgba,false);
+    }
+    private static java.util.List<org.opencv.core.Rect> buttonSurfaces(Mat rgba,boolean blue){
         java.util.List<org.opencv.core.Rect> result=new java.util.ArrayList<>();
         java.util.List<MatOfPoint> contours=new java.util.ArrayList<>();Mat mask=new Mat(),hierarchy=new Mat();
         try{
-            Core.inRange(rgba,new Scalar(180,40,0,0),new Scalar(255,180,80,255),mask);
+            if(blue)Core.inRange(rgba,new Scalar(24,100,178,0),new Scalar(142,208,255,255),mask);
+            else Core.inRange(rgba,new Scalar(180,40,0,0),new Scalar(255,180,80,255),mask);
             Imgproc.findContours(mask,contours,hierarchy,Imgproc.RETR_EXTERNAL,Imgproc.CHAIN_APPROX_SIMPLE);
             for(MatOfPoint contour:contours){
                 org.opencv.core.Rect r=Imgproc.boundingRect(contour);

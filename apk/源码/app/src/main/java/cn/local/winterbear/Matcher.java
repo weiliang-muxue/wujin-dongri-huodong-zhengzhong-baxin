@@ -43,6 +43,7 @@ final class Matcher implements AutoCloseable {
     String stage(){return stage;}
     private FeedbackVision feedback;
     private CountdownVision countdown;
+    private TravelTimeVision travel;
     private HuntVision navigation;
     private SpecialMarchVision specialVision;
     private TrapBearVision trapVision;
@@ -247,30 +248,60 @@ final class Matcher implements AutoCloseable {
         boolean checkedStrip=false,readFlags=false;
         boolean choosingTeam=phase==MarchFlow.Phase.FORMATION||phase==MarchFlow.Phase.SEND
                 ||phase==MarchFlow.Phase.RALLY_FORMATION;
-        boolean expectFormation=phase==MarchFlow.Phase.FORMATION||phase==MarchFlow.Phase.SEND
-                ||phase==MarchFlow.Phase.RETURN_MAP||phase==MarchFlow.Phase.RETURN_LIST
-                ||phase==MarchFlow.Phase.RALLY_FORMATION||phase==MarchFlow.Phase.RALLY_VERIFY
-                ||phase==MarchFlow.Phase.VERIFY;
+        boolean dismissing=phase==MarchFlow.Phase.DISMISS_OVERFLOW||phase==MarchFlow.Phase.DISMISS_LATE;
+        boolean watchingDialog=!mapOnly&&(choosingTeam||dismissing
+                ||phase==MarchFlow.Phase.VERIFY||phase==MarchFlow.Phase.RALLY_VERIFY);
+        if(watchingDialog){
+            // The dimmed page may match its header or hide every other
+            // landmark. Resolve a verified rejection before searching it.
+            stage="核对超编和时间不足提示";
+            preparePixels();
+            feedback().observeErrors(gray,color,f,w,height);
+            if(f.troopOverflow||f.rallyTooLate)return f;
+        }
+        boolean returning=dismissing||phase==MarchFlow.Phase.RETURN_MAP||phase==MarchFlow.Phase.RETURN_LIST;
+        boolean expectFormation=choosingTeam||returning
+                ||phase==MarchFlow.Phase.RALLY_VERIFY||phase==MarchFlow.Phase.VERIFY;
+        // A return gesture expires after one second. Prove this is still an
+        // unobscured formation using its label, first two flags, blue button
+        // and a fresh arrow, without decoding all teams or searching the map.
+        if(returning&&automaticLayout()&&!mapOnly){
+            Hit arrow=nearConfigured("back");
+            if(arrow!=null){
+                softDeploy=softDeploy();
+                if(softDeploy!=null&&feedback().readFormation(gray,w,height,f,config,false)){
+                    if(!watchingDialog)feedback().observeErrors(gray,color,f,w,height);
+                    if(f.troopOverflow||f.rallyTooLate)return f;
+                    f.formation=f.deploy=true;
+                    f.backX=arrow.x;f.backY=arrow.y;
+                    f.deployX=softDeploy.x;f.deployY=softDeploy.y;
+                    return f;
+                }
+            }
+        }
         boolean targetOnly=!mapOnly&&config.activeRally()&&(phase==MarchFlow.Phase.RALLY_TARGET
                 ||(config.dry()&&phase==MarchFlow.Phase.MAP));
         MarchPanel panel=expectMap?mapPanel(targetOnly):null;
         if(mapOnly&&panel==null)return f;
         if(panel==null){
-            if(!choosingTeam)header=nearConfigured("header");
+            boolean formFirst=choosingTeam||dismissing||phase==MarchFlow.Phase.RETURN_LIST;
+            if(!formFirst)header=nearConfigured("header");
             // Two independent controls and the leading flags must agree on this
             // frame before skipping the map and wide alliance-title searches.
             if(header==null&&expectFormation){
-                deploy=nearConfigured("deploy");
-                if(deploy==null)softDeploy=softDeploy();
+                // The built-in blue button gets blurred by scaled clients.
+                // Try its colour-checked small search before a full pyramid.
+                if(automaticLayout()&&softDeploy==null)softDeploy=softDeploy();
+                if(softDeploy==null)deploy=nearConfigured("deploy");
                 if(deploy!=null||softDeploy!=null){
-                    formation=localFormation();
-                    if(formation==null&&automaticLayout()){
-                        readFlags=feedback().readFormation(gray,w,height,f,config);
+                    if(automaticLayout()){
+                        readFlags=feedback().readFormation(gray,w,height,f,config,true);
                         f.formation=readFlags;
                     }
+                    if(!readFlags)formation=localFormation();
                 }
             }
-            if(choosingTeam&&formation==null&&!f.formation)header=nearConfigured("header");
+            if(formFirst&&formation==null&&!f.formation)header=nearConfigured("header");
             // The standalone client and the Mini Program put the same strip at
             // different heights. The title may be the only unavailable sample.
             if(header==null && formation==null && !f.formation && !mapOnly && !targetOnly){
@@ -310,8 +341,8 @@ final class Matcher implements AutoCloseable {
             }
         }else if(!f.rallyList){
             if(!f.map){
-                if(formation!=null||f.formation)feedback().observeErrors(gray,f,w,height);
-                else feedback().observe(gray,f,w,height);
+                if(formation==null&&!f.formation)feedback().observe(gray,f,w,height);
+                else if(!watchingDialog)feedback().observeErrors(gray,color,f,w,height);
                 if(f.troopOverflow||f.rallyTooLate)return f;
                 if(formation==null&&(!f.formation||!automaticLayout()))formation=locateFormation(new Rect(0,height/12,w*2/3,height*2/3));
                 f.formation|=formation!=null;
@@ -381,6 +412,7 @@ final class Matcher implements AutoCloseable {
             Hit alliance=nearConfigured("alliance");if(alliance!=null&&config.has("war")&&config.has("rally_tab")){f.allianceX=alliance.x;f.allianceY=alliance.y;}
             return f;
         }
+        if(dismissing&&!f.rallyList)return f;
         if(f.rallyList && RallyBanner.visible(color)){
             f.rallyBanner=true;
             return f;
@@ -405,6 +437,10 @@ final class Matcher implements AutoCloseable {
             PresetHighlight active=PresetHighlight.read(currentBitmap,f.savedPreset,i->f.presetX[i],i->f.presetY[i]);
             f.activePreset=active.slot;
             if(active.slot>=0){f.savedPreset[active.slot]=true;f.presetX[active.slot]=active.x;f.presetY[active.slot]=active.y;}
+            if(phase==MarchFlow.Phase.SEND&&f.deploy&&active.slot>=0){
+                if(travel==null)travel=new TravelTimeVision(config::openAsset);
+                f.travelSeconds=travel.read(currentBitmap,f.deployX,f.deployY);
+            }
         }
         if(f.rallyList && !f.deploy && config.rallyReady() && !config.customRallyReady()) {
             stage="识别巨熊集结";
@@ -656,7 +692,6 @@ final class Matcher implements AutoCloseable {
                 && !possibleGreenButton())return detections;
         if(automaticLayout()&&contentTop()>0&&Math.abs(contentAspect()-1)<=.15){
             fittedRallies(detections);
-            if(rallyBands()>0&&detections.size()>=rallyBands())return detections;
         }
         // Start from available green buttons, then verify the bear beside
         // each one. Do not run two full-column bear pyramids plus another
@@ -681,6 +716,8 @@ final class Matcher implements AutoCloseable {
         // Alternate button artwork can expose another row even when the
         // primary template already found one. Check those candidates too,
         // without reading the targets that are already confirmed above.
+        int visibleBands=rallyBands();
+        if(visibleBands>0&&detections.size()==visibleBands)return detections;
         List<RallyOrder.Detection> recorded=feedback().rallies(gray,color,w,height,detections);
         detections.removeIf(d->!d.available&&recorded.stream().anyMatch(r->Math.abs(d.x-r.x)<=rowDistance()&&Math.abs(d.y-r.y)<=rowDistance()));
         detections.addAll(recorded);
@@ -693,7 +730,21 @@ final class Matcher implements AutoCloseable {
         return targetOnly?navigation.trapMap(currentBitmap,mapSmall,mapGray,mapRows)
                 :navigation.mapPanel(currentBitmap,mapSmall,mapGray,mapRows);
     }
-    private Hit nearConfigured(String key){return near(key,config.p.getInt(key+"X",0),config.p.getInt(key+"Y",0));}
+    private Hit nearConfigured(String key){
+        int x=config.p.getInt(key+"X",0),y=config.p.getInt(key+"Y",0);
+        if(x>0&&y>0&&automaticLayout()&&(key.equals("back")||key.equals("header")||key.equals("rally_tab"))){
+            preparePixels();
+            int top=contentTop();
+            if(top>0&&Math.abs(contentAspect()-1)<=.15){
+                // A camera inset shifts the entire header. This only proposes
+                // a small search area. The original template still has to match.
+                int fittedY=(int)Math.round((top+(gray.rows()-top)*y/(double)config.height())/scale);
+                Hit fitted=near(key,x,fittedY);
+                if(fitted!=null)return fitted;
+            }
+        }
+        return near(key,x,y);
+    }
     private Hit customJoin(Hit bear){
         Mat sample=template("bear_row"),join=template("join_row");
         if(sample==null||sample.empty()||join==null||join.empty())return null;

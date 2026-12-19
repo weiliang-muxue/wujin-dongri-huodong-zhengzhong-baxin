@@ -4,6 +4,7 @@ package cn.local.winterbear;
 final class HuntFlow {
     enum Mode { GIANT, BEAST }
     enum Page { UNKNOWN, MAP, SEARCH, GIANT, BEAST, RALLY, FORMATION, ENERGY, ERROR, ALLIANCE }
+    enum Rejection { TROOP_LIMIT, TOO_LATE }
     enum Kind { WAIT, STOP, OPEN, CATEGORY, LESS, MORE, SEARCH, TARGET, LAUNCH, PRESET, DEPLOY, BACK, DISMISS, USE, CLOSE, SHOW_QUEUE, HIDE_QUEUE }
     enum Phase { MAP, SEARCH, RESULT, RALLY, FORMATION, SEND, VERIFY, RECOVER }
     static final class Options {
@@ -25,6 +26,7 @@ final class HuntFlow {
     static final class Frame {
         int width,height;
         Page page=Page.UNKNOWN; int used=-1,level=-1,category=-1,stock=-1,energy=-1;
+        Rejection rejection;
         /** Ordinary march capacity from the same x/N counter. */
         int capacity=MarchCount.DEFAULT_CAPACITY;
         HuntMarches.Row[] marches;
@@ -48,11 +50,24 @@ final class HuntFlow {
     private long emptySince=-1,lastEmpty=-1;
     private boolean retriedEmpty,inspectedDrawer,requiresReadableRoster;
     private int hideAttempts;
+    private Rejection dialog;
+    private int dialogTaps,consecutiveOverflows,consecutiveLate;
+    private long firstDialogTap,lastDialogTap;
     HuntFlow(Options options){this.options=options;nextPreset=PresetOrder.next(options.presetSelection,0);}
     // The session ends on stamina/can allowance or a manual stop, not elapsed time.
-    void start(long now){emptySince=lastEmpty=-1;retriedEmpty=inspectedDrawer=requiresReadableRoster=false;hideAttempts=0;running=true;phase=Phase.MAP;since=now;waitUntil=now;stableCount=0;navigationAttempts=0;pending=null;interrupted=null;}
+    void start(long now){
+        dialog=null;dialogTaps=consecutiveOverflows=consecutiveLate=0;
+        emptySince=lastEmpty=-1;retriedEmpty=inspectedDrawer=requiresReadableRoster=false;hideAttempts=0;running=true;phase=Phase.MAP;since=now;waitUntil=now;stableCount=0;navigationAttempts=0;pending=null;interrupted=null;
+    }
     // Pausing invalidates callbacks in the controller. Resume preserves the session's limits.
     void stop(){running=false;pending=null;}
+    void discardUnsent(long now){
+        if(!running||pending==null)return;
+        if(pending==Kind.CATEGORY&&categoryAttempts>0)categoryAttempts--;
+        if(pending==Kind.HIDE_QUEUE&&hideAttempts>0)hideAttempts--;
+        if(pending==Kind.SHOW_QUEUE)inspectedDrawer=false;
+        suspend(now,false);resume(now);
+    }
     void suspend(long now,boolean dispatched){
         Kind action=pending;pending=null;running=false;
         if(action==null)return;
@@ -61,7 +76,8 @@ final class HuntFlow {
         if(!dispatched)return;
         if(action==Kind.DEPLOY)phase(Phase.VERIFY,now);
         else if(action==Kind.PRESET)phase(Phase.FORMATION,now);
-        else if(action==Kind.OPEN||action==Kind.SEARCH||action==Kind.TARGET||action==Kind.LAUNCH||action==Kind.CLOSE||action==Kind.DISMISS)interrupted=action;
+        else if(action==Kind.DISMISS)recordDismissal(now);
+        else if(action==Kind.OPEN||action==Kind.SEARCH||action==Kind.TARGET||action==Kind.LAUNCH||action==Kind.CLOSE)interrupted=action;
     }
     void resume(long now){emptySince=lastEmpty=-1;inspectedDrawer=false;hideAttempts=0;running=true;pending=null;waitUntil=now;since=now;unknownSince=-1;absentSince=absentLast=-1;}
     boolean pending(){return pending!=null;}
@@ -112,7 +128,7 @@ final class HuntFlow {
         return now-since>15000?halt("未确认新增任务队伍，已暂停，请检查出征结果"):waitFor("确认本次出征队伍");
     }
     private Action recordedDispatch(long now){
-        submitted++;retriedEmpty=false;requiresReadableRoster=false;
+        submitted++;retriedEmpty=false;requiresReadableRoster=false;consecutiveOverflows=consecutiveLate=0;
         nextPreset=PresetOrder.next(options.presetSelection,selected+1);
         phase(Phase.MAP,now);stableCount=0;
         return waitFor(activity()+" "+marches.active()+"/"+options.limit+" 队 · 已出征 "+submitted+" 次");
@@ -126,9 +142,6 @@ final class HuntFlow {
         if(action==Kind.CLOSE){
             if(page==Page.ENERGY){interrupted=null;closingEnergy=true;since=now;return act(Kind.CLOSE,"关闭已补充的体力窗口");}
             if(page==Page.FORMATION){closingEnergy=false;observed=Phase.SEND;}
-        }else if(action==Kind.DISMISS){
-            if(page==Page.ERROR){interrupted=null;return act(Kind.DISMISS,"关闭提示，返回地图重新搜索");}
-            if(page!=Page.UNKNOWN)observed=Phase.RECOVER;
         }else if(page==Page.MAP)observed=Phase.MAP;
         else if(action==Kind.OPEN&&page==Page.SEARCH)observed=Phase.SEARCH;
         else if(action==Kind.SEARCH){
@@ -147,18 +160,67 @@ final class HuntFlow {
         if(observed==Phase.MAP)stableCount=0;
         return null;
     }
+    // A rejection spends neither a march nor a preset. A second tap on the
+    // same popup also must not consume the retry for a new search.
+    private void recordDismissal(long now){
+        if(dialogTaps++==0){
+            firstDialogTap=now;
+            if(phase!=Phase.MAP&&phase!=Phase.RECOVER){
+                if(dialog==Rejection.TROOP_LIMIT){consecutiveOverflows++;consecutiveLate=0;}
+                if(dialog==Rejection.TOO_LATE){consecutiveLate++;consecutiveOverflows=0;}
+            }
+        }
+        interrupted=null;
+        retriedEmpty=false;
+        lastDialogTap=now;
+        closingEnergy=false;
+        phase(Phase.RECOVER,now);
+    }
+    private Action dismissRejection(Frame f,long now){
+        if(awaitingCan)return halt("罐头使用结果未确认，已暂停");
+        int[] point=f.points[Kind.DISMISS.ordinal()];
+        if(f.rejection==null||!f.contains(point[0],point[1]))
+            return unknown(now,"等待确认提示内容和按钮");
+        if(dialogTaps>0){
+            if(dialog!=f.rejection)return halt("提示内容已改变，请核对后继续");
+            if(now-f.age-firstDialogTap<3000||dialogTaps>=2)
+                return waitFor(dialog==Rejection.TROOP_LIMIT?"等待超编提示关闭":"等待取消派兵");
+        }
+        dialog=f.rejection;
+        if(dialog==Rejection.TOO_LATE)return act(Kind.DISMISS,"来不及抵达，取消派兵后返回地图");
+        return act(Kind.DISMISS,dialogTaps>0?"再次关闭超编提示":"士兵超出上限，关闭提示后返回地图");
+    }
     Action next(Frame f,long now){
         if(!running||pending!=null)return waitFor("已暂停");
         if(f.age<0||f.age>4000){emptySince=lastEmpty=absentSince=absentLast=-1;return unknown(now,"画面更新较慢，等待新截图");}
         if(f.page!=Page.MAP||!f.marchPanelAbsent)absentSince=absentLast=-1;
         if(!f.queueDrawer)hideAttempts=0;
         if(f.queueDrawer && f.used<0)requiresReadableRoster=true;
-        if(now<waitUntil)return waitFor("等待游戏响应");
+        if(now<waitUntil)return waitFor(phase==Phase.MAP&&consecutiveLate>1?"连续来不及，稍后重新搜索":"等待游戏响应");
+        if(dialogTaps>0){
+            if(now-f.age<=lastDialogTap)return waitFor("等待关闭提示后的新画面");
+            if(f.page==Page.ERROR||f.page==Page.UNKNOWN){
+                if(now-firstDialogTap>=8000){
+                    dialogTaps=0;
+                    return halt("未确认提示已关闭，请检查后继续");
+                }
+                if(f.page==Page.UNKNOWN)return waitFor("核对提示关闭后的页面");
+            }else dialogTaps=0;
+        }
+        if(f.page==Page.ERROR){
+            if(phase==Phase.SEARCH||phase==Phase.RESULT)return unknown(now,"请核对搜索时出现的提示");
+            if(now-f.age<=since)return waitFor("等待本次操作后的提示");
+            return dismissRejection(f,now);
+        }
         if(interrupted!=null){Action recovery=reconcileInterrupted(f,now);if(recovery!=null)return recovery;}
         if(f.page==Page.MAP)navigationAttempts=0;
+        if(phase==Phase.RECOVER&&f.page!=Page.MAP&&f.page!=Page.UNKNOWN&&f.page!=Page.ENERGY){
+            int[] back=f.points[Kind.BACK.ordinal()];
+            if(!f.contains(back[0],back[1]))return unknown(now,"等待识别游戏内的返回按钮");
+        }
         if((phase==Phase.MAP||phase==Phase.RECOVER)&&f.page!=Page.MAP&&f.page!=Page.UNKNOWN&&++navigationAttempts>6)return halt("未能返回地图，请检查当前页面");
-        if((phase==Phase.MAP||phase==Phase.RECOVER)&&(f.page==Page.ENERGY||f.page==Page.ERROR)){
-            int[] point=f.points[(f.page==Page.ENERGY?Kind.CLOSE:Kind.DISMISS).ordinal()];
+        if((phase==Phase.MAP||phase==Phase.RECOVER)&&f.page==Page.ENERGY){
+            int[] point=f.points[Kind.CLOSE.ordinal()];
             f.point(Kind.BACK,point[0],point[1]);
             return act(Kind.BACK,"关闭上个任务的提示，返回地图");
         }
@@ -188,9 +250,19 @@ final class HuntFlow {
             if(f.page!=Page.FORMATION)return unknown(now,"等待返回出征编队");
             closingEnergy=false;
         }
-        if(f.page==Page.ERROR&&(phase==Phase.VERIFY||phase==Phase.SEND||phase==Phase.FORMATION))return act(Kind.DISMISS,"关闭提示，返回地图重新搜索");
         if(phase==Phase.RECOVER){
-            if(f.page==Page.MAP){phase(Phase.MAP,now);stableCount=0;waitUntil=now+2500;return waitFor("重新检查队列");}
+            if(f.page==Page.MAP){
+                phase(Phase.MAP,now);stableCount=0;waitUntil=now+2500;
+                if(dialog==Rejection.TOO_LATE){
+                    if(consecutiveLate>1)waitUntil=now+8000;
+                    return waitFor("已取消派兵，保留第 "+(nextPreset+1)+" 队重新搜索");
+                }
+                if(consecutiveOverflows>=2){
+                    consecutiveOverflows=0;
+                    return halt("第 "+(nextPreset+1)+" 队连续超编，请调低编队兵量后继续");
+                }
+                return waitFor(consecutiveOverflows==1?"重新核对空位，保留第 "+(nextPreset+1)+" 队重试":"重新检查队列");
+            }
             if(f.page==Page.FORMATION||f.page==Page.SEARCH||f.page==Page.GIANT||f.page==Page.BEAST||f.page==Page.RALLY||f.page==Page.ALLIANCE)return act(Kind.BACK,"返回地图");
             return unknown(now,"等待返回地图");
         }
@@ -221,7 +293,15 @@ final class HuntFlow {
             if(f.used<0)return unknown(now,"读取地图行军数量");
             if(f.used!=stableUsed||f.capacity!=stableCapacity){stableUsed=f.used;stableCapacity=f.capacity;stableCount=1;return waitFor("确认行军 "+MarchCount.format(f.used,f.capacity));}
             if(++stableCount<2)return waitFor("再次确认行军数量");
-            if(f.marches==null||f.marches.length!=f.used)return unknown(now,"读取任务队伍，请保持行军列表可见");
+            if(f.marches==null||f.marches.length!=f.used){
+                // A full counter is enough to wait. It cannot identify a returned
+                // march or prove a dispatch, even if the panel disappears next.
+                if(f.used==f.capacity&&MarchCount.valid(f.used,f.capacity)){
+                    unknownSince=-1;requiresReadableRoster=true;
+                    return waitFor("总行军 "+MarchCount.format(f.used,f.capacity)+" · 等待空位");
+                }
+                return unknown(now,"读取任务队伍，请保持行军列表可见");
+            }
             unknownSince=-1;
             if(retriedEmpty && f.used>0 && marches.observe(f.marches,now-f.age,true))return recordedDispatch(now);
             marches.observe(f.marches,now-f.age,false);
@@ -276,10 +356,24 @@ final class HuntFlow {
         return unknown(now,"等待识别游戏页面");
     }
     private String activity(){return options.mode==Mode.GIANT?"巨兽":"野兽";}
+    long nextScanDelay(long now){
+        if(waitUntil>now)return waitUntil-now+40;
+        switch(phase){
+            case RALLY:case FORMATION:case SEND:case VERIFY:case RECOVER:return 400;
+            default:return 800;
+        }
+    }
+    private static int settleTime(Kind k){
+        switch(k){
+            case LESS:case MORE:case PRESET:case DISMISS:return 350;
+            case OPEN:case SEARCH:case TARGET:case LAUNCH:case DEPLOY:return 460;
+            default:return 850;
+        }
+    }
     void complete(boolean success,long now){
         Kind k=pending;pending=null;if(!running||k==null)return;
         if(!success){stop();return;}
-        waitUntil=now+(k==Kind.LESS||k==Kind.MORE?350:850);unknownSince=-1;
+        waitUntil=now+settleTime(k);unknownSince=-1;
         switch(k){
             case OPEN:phase(Phase.SEARCH,now);break;
             case SEARCH:phase(Phase.RESULT,now);break;
@@ -288,7 +382,7 @@ final class HuntFlow {
             case PRESET:confirmation.tapped(now);phase(Phase.SEND,now);break;
             case DEPLOY:phase(Phase.VERIFY,now);break;
             case CLOSE:phase(Phase.SEND,now);batchLeft=0;break;
-            case DISMISS:phase(Phase.RECOVER,now);break;
+            case DISMISS:recordDismissal(now);break;
             default:break;
         }
     }

@@ -6,13 +6,21 @@ JDK 17、Gradle 8.9、Android SDK 35 extension 15、Build Tools 35.0.0。设置 
 
 用 `gradlew.bat -PparallelInstall :app:testEngine :app:assembleRelease :app:lintRelease` 构建共存版。包名为 `cn.local.winterbear.parallel`，入口和无障碍服务均带版本号。省略 `-PparallelInstall` 会使用原包名 `cn.local.winterbear`。本工程默认用本机 Android 调试证书签署 release 构建，原包覆盖安装需要同一签名密钥。
 
-检查 `app/build/outputs/apk/release/app-release.apk`，使用 `python tools/verify_android_package.py app/build/outputs/apk/release/app-release.apk --version 2.1.31`。另用 Android Build Tools 的 `apksigner verify --print-certs` 与 `zipalign -c -P 16 -v 4` 校验签名和对齐。通过后再复制到上一级，命名为 `无尽冬日助手-2.1.31-共存版.apk`。
+检查 `app/build/outputs/apk/release/app-release.apk`，使用 `python tools/verify_android_package.py app/build/outputs/apk/release/app-release.apk --version 2.1.31`。另用 Android Build Tools 的 `apksigner verify --print-certs` 与 `zipalign -c -P 16 -v 4` 校验签名和对齐。核实版本号为 2.1.31、构建号为 244，签名与 241 和 243 共存版相同，再复制到上一级，命名为 `无尽冬日助手-2.1.31-共存版-构建244.apk`。
+
+构建 244 选好跟车编队后，用 `TravelTimeVision` 读取当前出征按钮上方的时钟。读数须包含六个数字和两个分隔符，至少两次识别结果一致。剩余时间须达到 10 秒和本队行军时间加 2 秒两者中的较大值。触控发送前按单调时钟再次核对。对主动发起集结的编队不套用跟车倒计时。
 
 勾选「主动出征」会预留一支编队。只有点「打开游戏并开始」才会请求启动已绑定的游戏，点「试识别」只预览。启动过程先核对前台应用和两张新地图截图，之后才允许按任务执行。游戏内「切换 → 打熊」沿用原来点「开始」后才保存的方式。
 
 桌面回放仍可使用下方的 `BearSessionReplayCheck` 与 `RallyBannerReplayCheck`。另给 `FollowClockCheck` 依次传入 OpenCV 动态库和 assets 目录，即可在没有录屏的情况下验证 0–9 秒、10–19 秒和 60–69 秒的倒计时，以及识别耗时对跟车的影响。
 
+`TravelClockCheck` 也使用这两个参数，按 1–120 秒生成 720 组行军时间，另用 64 组不完整或位置错误的样本检查误识别。列表倒计时和出征页行军时间各自独立识别。
+
 安卓测试构建可用 `-PparallelInstall -PemulatorTest :app:assembleDebug :app:assembleDebugAndroidTest`，其中 `-PemulatorTest` 仅用于 x86_64 模拟器。在空白模拟器安装调试包和测试包，将外部抽帧放在调试包 `cn.local.winterbear.parallel` 的 `files/runtime-regression`，再执行 `adb shell am instrument -w -e bearFollow true cn.local.winterbear.parallel.test/cn.local.winterbear.RuntimeRegression`。抽帧列表见 `BearFollowRuntimeCheck`。该测试使用独立的测试配置和模拟触控回调。
+
+弹窗测试使用 `adb shell am instrument -w -e huntRejection true cn.local.winterbear.parallel.test/cn.local.winterbear.RuntimeRegression`。无需录屏即可生成 100 组超编、时间不足、遮挡和缩放测试。提供第 203、514、516 秒的录屏帧后，还会验证列表或编队页被弹窗覆盖时的识别、右侧出现确认按钮时只点左侧取消，以及出征按钮不可见时的返回目标。提供第 524 秒的录屏帧会额外检查地图显示 6/6 时连续 32 秒等待的行为。
+
+将同一命令中的 `huntRejection` 换成 `huntRoute` 可回放两种狩猎路线。把第 511、512、515、516 秒的图片按 `f511.png` 等名称放入上述测试目录。搜索、目标和集结页由内置素材生成，等级使用本地 OCR 读取。测试覆盖切换分类、按等级搜索、巨兽发起集结、野兽直接攻击、选择预设和提交出征。每种模式运行两次以复查等级区域完全相同时的识别耗时。
 
 ### 2.1.29 白熊卡片与出征后复查
 

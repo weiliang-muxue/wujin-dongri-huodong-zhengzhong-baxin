@@ -14,10 +14,12 @@ import org.junit.runner.notification.Failure;
 /** Runs the same flow tests on Android ART, plus real OpenCV / bundled ML Kit on private fixtures.
  * No gestures, accessibility changes, game launches, or network calls are made. */
 public final class RuntimeRegression extends Instrumentation {
-    private boolean followReplay;
+    private boolean followReplay,huntRejection,huntRoute;
     @Override public void onCreate(Bundle arguments){
         super.onCreate(arguments);
         followReplay=arguments!=null&&"true".equals(arguments.getString("bearFollow"));
+        huntRejection=arguments!=null&&"true".equals(arguments.getString("huntRejection"));
+        huntRoute=arguments!=null&&"true".equals(arguments.getString("huntRoute"));
         start();
     }
     private static void require(boolean ok,String message){if(!ok)throw new AssertionError(message);}
@@ -34,13 +36,25 @@ public final class RuntimeRegression extends Instrumentation {
                 BearOverlayGuardTest.class,cn.local.bullseye.FloatingGuardTest.class,cn.local.bullseye.SessionGuardTest.class,
                 ModeGateTest.class,MarchCountTest.class,MarchFlowTest.class,RallyOrderTest.class,
                 GestureGateTest.class,MarchSimulationTest.class,LiveMapCheckTest.class,
-                TroopCountTest.class,ForegroundGateTest.class);
+                TroopCountTest.class,ForegroundGateTest.class,HuntFlowTest.class);
             for(Failure failure:tests.getFailures())report(failure.getTrace());
             require(tests.wasSuccessful(),"Android JUnit failures: "+tests.getFailureCount());
             report("ART JUNIT PASSED: "+tests.getRunCount());
 
             File fixtures=new File(getTargetContext().getFilesDir(),"runtime-regression");
             Config config=Config.referenceProbe(getTargetContext());
+            if(huntRoute){
+                HuntRouteRuntimeCheck.run(config,fixtures,this::report);
+                output.putString("stream","PASS: Android giant and beast search, OCR and formation, simulated gestures.\n");
+                finish(Activity.RESULT_OK,output);
+                return;
+            }
+            if(huntRejection){
+                int cases=HuntRejectionRuntimeCheck.run(config,fixtures,this::report);
+                output.putString("stream","PASS: Android hunt rejection, "+cases+" generated screens, simulated gestures.\n");
+                finish(Activity.RESULT_OK,output);
+                return;
+            }
             if(followReplay){
                 java.util.concurrent.FutureTask<Void> picker=new java.util.concurrent.FutureTask<>(()->{
                     android.content.Context ui=new android.view.ContextThemeWrapper(getTargetContext(),android.R.style.Theme_Material);

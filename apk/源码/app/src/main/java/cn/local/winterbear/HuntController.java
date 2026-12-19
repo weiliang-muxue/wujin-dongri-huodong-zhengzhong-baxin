@@ -26,6 +26,7 @@ final class HuntController {
     private final ForegroundGate foregroundGate=new ForegroundGate();
     private final GestureGate gestures=new GestureGate();
     private boolean gestureDispatched;
+    private int discardedClicks;
     private WindowManager.LayoutParams layout;private Box bounds;
     private HuntFlow flow;private HuntVision vision;private CounterOcr ocr;
     private long generation,revision,modeToken,captureId;private boolean busy,dragging,started,destroyed;
@@ -68,7 +69,7 @@ final class HuntController {
             if(!OpenCVLoader.initLocal())throw new IllegalStateException("OpenCV");
             ocr=new CounterOcr(host.config().assets());vision=new HuntVision(host.config(),ocr::text);
         }catch(Exception e){update("识别组件未就绪，请重新打开助手");return;}
-        generation++;overlayRecovery.reset();foregroundGate.reset();if(started)flow.resume(SystemClock.elapsedRealtime());else{flow.start(SystemClock.elapsedRealtime());started=true;}
+        generation++;discardedClicks=0;overlayRecovery.reset();foregroundGate.reset();if(started)flow.resume(SystemClock.elapsedRealtime());else{flow.start(SystemClock.elapsedRealtime());started=true;}
         update("正在检查地图");tick();
     }
     private void update(String text){
@@ -152,10 +153,10 @@ final class HuntController {
                 if(copy==null){busy=false;pause("截图读取失败，请重试");return;}
                 Paint paint=new Paint();paint.setColor(Color.BLACK);new Canvas(copy).drawRect(mask.left,mask.top,mask.right,mask.bottom,paint);
                 final Bitmap frame=copy;final Mode mode=flow.options.mode;
-                final boolean verifying=flow.phase==Phase.VERIFY;
+                final Phase phase=flow.phase;
                 worker.submit(()->{
                     Frame observation=null;String failure=null;
-                    try{observation=verifying?reader.verifyDispatch(frame,mode):reader.observe(frame,mode);RecognitionWorker.checkCancelled();}
+                    try{observation=reader.observe(frame,mode,phase);RecognitionWorker.checkCancelled();}
                     catch(CancellationException e){return;}
                     catch(Exception e){android.util.Log.e("WinterHunt","识别失败",e);failure="识别失败："+e.getClass().getSimpleName();}
                     final Frame f=observation;final String error=failure;
@@ -169,7 +170,7 @@ final class HuntController {
                         if(!gameAvailable())return;
                         overlayRecovery.reset();
                         f.age=SystemClock.elapsedRealtime()-at;Action a=flow.next(f,SystemClock.elapsedRealtime());update(a.message);
-                        if(a.kind==Kind.WAIT){later(800);return;}if(a.kind==Kind.STOP)return;
+                        if(a.kind==Kind.WAIT){later(flow.nextScanDelay(SystemClock.elapsedRealtime()));return;}if(a.kind==Kind.STOP)return;
                         gesture(a,f,token,viewRevision,at,rotation);
                     });
                 },frame::recycle);
@@ -184,7 +185,15 @@ final class HuntController {
             if(flow.running){flow.suspend(SystemClock.elapsedRealtime(),false);flow.resume(SystemClock.elapsedRealtime());}
             return;
         }
-        if(dragging||revision!=viewRevision||rotation<0||rotation!=displayRotation()||SystemClock.elapsedRealtime()-captured>4000){pause("点击前画面已变化，请继续重试");return;}
+        if(rotation<0||rotation!=displayRotation()){pause("屏幕方向已变化，请继续重试");return;}
+        long now=SystemClock.elapsedRealtime();
+        if(dragging||revision!=viewRevision||now-captured>4000){
+            // No gesture reached the system. Abandon the pending coordinates,
+            // release any reserved can and let the next screenshot decide.
+            if(++discardedClicks>2){pause("点击前画面持续变化，请稳定画面后继续");return;}
+            flow.discardUnsent(now);
+            update("画面已变化，重新识别");later(250);return;
+        }
         // Use the recognized game's back/dismiss target. Android Back can leave
         // the WeChat mini-game instead of returning to its map.
         int[] p=a.kind==Kind.PRESET?f.flags[a.preset]:f.points[a.kind.ordinal()];
@@ -195,6 +204,7 @@ final class HuntController {
             pause("按钮位置未读清，点继续重新识别");return;
         }
         if(bounds==null||bounds.padded(8).contains(p[0],p[1])){pause("悬浮条挡住按钮，请收起后继续");return;}
+        discardedClicks=0;
         busy=true;Path path=new Path();path.moveTo(p[0],p[1]);GestureDescription g=new GestureDescription.Builder().addStroke(new GestureDescription.StrokeDescription(path,0,70)).build();
         long ticket=gestures.begin();
         try{
@@ -205,7 +215,12 @@ final class HuntController {
                 private void finish(boolean ok){
                     if(token!=generation||!owns()||!gestures.finish(ticket))return;
                     busy=false;
-                    if(ok){gestureDispatched=false;flow.complete(true,SystemClock.elapsedRealtime());later(900);}
+                    if(ok){
+                        gestureDispatched=false;
+                        long now=SystemClock.elapsedRealtime();
+                        flow.complete(true,now);
+                        later(flow.nextScanDelay(now));
+                    }
                     else pause("触控中断，请检查游戏后继续");
                 }
             },main);

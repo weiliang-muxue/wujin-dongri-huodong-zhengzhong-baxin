@@ -37,7 +37,8 @@ final class BearFollowRuntimeCheck {
             StringBuilder clocks=new StringBuilder();
             for(Row row:f.rows)clocks.append(' ').append(row.secondsLeft);
             report.accept(label+" "+phase+" "+(SystemClock.elapsedRealtime()-start)+" ms, march="+f.marchUsed+
-                    " list="+f.rallyList+" clocks="+clocks+" deploy="+f.deploy+" flag="+(1+f.activePreset));
+                    " list="+f.rallyList+" clocks="+clocks+" deploy="+f.deploy+" flag="+(1+f.activePreset)
+                    +" travel="+f.travelSeconds+" at="+f.deployX+","+f.deployY);
             return f;
         }finally{image.recycle();if(src!=image)src.recycle();}
     }
@@ -70,7 +71,7 @@ final class BearFollowRuntimeCheck {
                     check(frame.rows.size()==3&&frame.rows.get(0).secondsLeft==142&&
                             frame.rows.get(1).secondsLeft==212&&frame.rows.get(2).secondsLeft==222,"Incomplete timers");
                 }
-                if(sec==516)check(frame.activePreset==1&&d.y>2100,"Wrong deploy or team");
+                if(sec==516)check(frame.activePreset==1&&d.y>2100&&frame.travelSeconds==14,"Wrong deploy, team or travel time");
                 if(sec==520)check(frame.rows.isEmpty()&&flow.submitted==1,"Unexpected second send");
                 if(sec==526)check(frame.marchUsed==6&&flow.queueClockCount()==6,"Full queue missed");
                 if(flow.pending())flow.complete(true,now+70);
@@ -92,13 +93,32 @@ final class BearFollowRuntimeCheck {
                 Frame map=read(matcher,sec,MarchFlow.Phase.MAP,Matcher.Scan.FULL);
                 check(!map.marchHidden&&map.marchUsed<0&&map.shortcutX==0&&map.allianceX==0,"Covered counter treated as vacancy");
             }
-            for(int[] sample:new int[][]{{215,3},{334,4},{395,5},{434,6},{457,7},{516,2},{583,3}}){
+            for(int[] sample:new int[][]{{215,3,16},{334,4,14},{395,5,11},{434,6,11},{457,7,11},{516,2,14},{583,3,14}}){
                 int sec=sample[0],team=sample[1];
                 Frame form=read(matcher,sec,MarchFlow.Phase.SEND,Matcher.Scan.NO_ENTRY);
                 check(form.formation&&form.deploy&&form.activePreset==team-1,"Team mismatch at "+sec);
+                check(form.travelSeconds==sample[2],"Travel time mismatch at "+sec);
+                if(sec==516)verifyDeparture(form);
             }
             verifyActiveRally(matcher);
             verifyContinuousFollowing(matcher);
+        }
+    }
+    private void verifyDeparture(Frame form){
+        // The recorded second team needs 14 s. Simulate a 3 s join and
+        // preset change. 19 s leaves the margin exactly, 18 s must return.
+        for(int remaining:new int[]{18,19}){
+            MarchFlow f=MarchFlowTest.flow();f.nextPreset=1;MarchFlowTest.enter(f,5);
+            check(f.next(MarchFlowTest.timed(remaining),3000).kind==Kind.JOIN,"Join "+remaining);
+            f.complete(true,3100);
+            check(f.next(MarchFlowTest.deploy(0),4200).kind==Kind.PRESET,"Select "+remaining);
+            f.complete(true,4300);
+            Decision d=f.next(form,6000);
+            if(remaining==18){
+                check(d.kind==Kind.WAIT&&f.phase==MarchFlow.Phase.RETURN_LIST&&f.nextPreset==1
+                        &&f.submitted==0&&!f.pending(),"Sent a late march or consumed its preset");
+            }else check(d.kind==Kind.DEPLOY&&f.pendingInTime(6000)&&!f.pendingInTime(6001),"Wrong send deadline");
+            report.accept("f516 remaining="+remaining+" travel="+form.travelSeconds+" "+d.kind+" "+d.message);
         }
     }
     private void verifyActiveRally(Matcher matcher){
@@ -134,6 +154,7 @@ final class BearFollowRuntimeCheck {
             Decision d=flow.next(f,times[i]);
             report.accept(seconds[i]+" "+d.kind+" "+d.message);
             check(d.kind==expected[i]&&flow.running,"Unexpected follow action at step "+i);
+            if(i==4)check(f.travelSeconds==10,"Stale travel time after changing team");
             if(i==6)check(flow.submitted==1&&flow.selectedPreset()==2,"Did not continue to team 3");
             if(flow.pending())flow.complete(true,times[i]+70);
         }

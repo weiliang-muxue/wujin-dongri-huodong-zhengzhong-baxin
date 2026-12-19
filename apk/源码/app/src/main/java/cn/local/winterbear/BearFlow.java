@@ -39,6 +39,7 @@ public final class BearFlow {
         public final boolean[] savedPreset=new boolean[SLOTS];
         public final int[] presetX=new int[SLOTS],presetY=new int[SLOTS];
         public int deployX, deployY;
+        public int travelSeconds=-1;
         public final List<Row> rows = new ArrayList<>();
     }
     public static final class Decision {

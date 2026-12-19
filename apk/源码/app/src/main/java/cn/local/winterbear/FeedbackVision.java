@@ -20,7 +20,22 @@ final class FeedbackVision implements AutoCloseable {
     private final Mat formationLabel;
     private final Mat lateBody,cancel;
     private final Mat[] preset=new Mat[6];
-    private final Mat clearFrame=new Mat(),clearLegacy=new Mat();
+    // Cache only negative dialog checks. Both inputs used by the matcher
+    // must be identical, including the colour that selects the button area.
+    private static final class NoDialog {
+        final Mat gray=new Mat(),colour=new Mat();
+        boolean same(Mat page,Mat thumb){
+            return gray.rows()==page.rows()&&Core.norm(gray,page,Core.NORM_INF)==0
+                    &&colour.rows()==thumb.rows()&&colour.type()==thumb.type()
+                    &&(thumb.empty()||Core.norm(colour,thumb,Core.NORM_INF)==0);
+        }
+        void remember(Mat page,Mat thumb){
+            page.copyTo(gray);
+            if(thumb.empty())colour.release();else thumb.copyTo(colour);
+        }
+        void release(){gray.release();colour.release();}
+    }
+    private final NoDialog clearFrame=new NoDialog(),clearLegacy=new NoDialog();
     interface Assets { InputStream open(String path) throws IOException; }
     FeedbackVision(Config config){this(config::openAsset);}
     FeedbackVision(Assets assets){body=load(assets,"troop_overflow");title=load(assets,"confirm_title");button=load(assets,"confirm_ok");bodyV2=load(assets,"troop_overflow_v2");buttonV2=load(assets,"confirm_ok_v2");formationLabel=load(assets,"formation");lateBody=load(assets,"rally_too_late");cancel=load(assets,"rally_cancel");city=load(assets,"map_city");search=load(assets,"map_search");bear=load(assets,"bear_label");plus=load(assets,"green_plus");plusColor=load(assets,"green_plus",true);bearTop=load(assets,"bear_label_top");plusTop=load(assets,"green_plus_top");plusTopColor=load(assets,"green_plus_top",true);deploy=load(assets,"deploy");deployColor=load(assets,"deploy",true);for(int i=0;i<6;i++)preset[i]=load(assets,"preset"+i);}
@@ -43,29 +58,68 @@ final class FeedbackVision implements AutoCloseable {
     }
     private Point near(Mat screen,Mat template,Point anchor,double l,double t,double r,double b){return hit(screen,template,VisualAnchor.near(anchor,l,t,r,b));}
     void observe(Mat fullGray,BearFlow.Frame frame,int width,int height){
-        observe(fullGray,frame,width,height,false);
+        observe(fullGray,null,frame,width,height,false);
     }
     void observeErrors(Mat fullGray,BearFlow.Frame frame,int width,int height){
-        observe(fullGray,frame,width,height,true);
+        observe(fullGray,null,frame,width,height,true);
     }
-    private void observe(Mat fullGray,BearFlow.Frame frame,int width,int height,boolean errorsOnly){
+    void observeErrors(Mat fullGray,Mat rgb,BearFlow.Frame frame,int width,int height){
+        observe(fullGray,rgb,frame,width,height,true);
+    }
+    // Only narrow the multi-scale pass. The reference size is still checked
+    // over the entire page, including colour-filtered or partially covered UI.
+    private static Rect buttonBand(Mat thumb,Rect area,boolean orange){
+        if(thumb.empty())return area;
+        Mat mask=new Mat(),hierarchy=new Mat();
+        List<MatOfPoint> contours=new ArrayList<>();
+        try{
+            int rows=area.y+area.height;
+            if(orange)Core.inRange(thumb,new Scalar(165,28,0,0),new Scalar(255,186,116,255),mask);
+            else Core.inRange(thumb,new Scalar(24,94,166,0),new Scalar(154,208,255,255),mask);
+            Imgproc.findContours(mask,contours,hierarchy,Imgproc.RETR_EXTERNAL,Imgproc.CHAIN_APPROX_SIMPLE);
+            int top=rows,bottom=0;
+            for(MatOfPoint contour:contours){
+                Rect r=Imgproc.boundingRect(contour);
+                if(r.width<20||r.height<6||r.width<r.height*1.5||r.width>r.height*7
+                        ||(r.y+r.height)*2<area.y||Imgproc.contourArea(contour)<r.area()*.40)continue;
+                int pad=Math.max(12,r.height);
+                top=Math.min(top,2*r.y-pad);
+                bottom=Math.max(bottom,2*(r.y+r.height)+pad);
+            }
+            if(top>=bottom)return null;
+            top=Math.max(area.y,top);
+            return new Rect(0,top,area.width,Math.min(rows,bottom)-top);
+        }finally{for(MatOfPoint c:contours)c.release();mask.release();hierarchy.release();}
+    }
+    private Point dialogButton(Mat gray,Mat template,Rect area,Rect band){
+        if(band==area)return hit(gray,template,area);
+        List<VisualLocator.Match> nativeSize=VisualLocator.find(gray,template,area,.88,1,true);
+        if(!nativeSize.isEmpty())return VisualAnchor.from(nativeSize.get(0),template);
+        if(band==null)return null;
+        List<VisualLocator.Match> scaled=VisualLocator.findCompact(gray,template,band,.88,1,true,null,nativeSize);
+        return scaled.isEmpty()?null:VisualAnchor.from(scaled.get(0),template);
+    }
+    private void observe(Mat fullGray,Mat rgb,BearFlow.Frame frame,int width,int height,boolean errorsOnly){
         if(!ReferenceLayout.supported(width,height))return;
         int rows=Math.round(height*324f/width);
-        observeAt(fullGray,frame,width,height,rows,errorsOnly);
+        observeAt(fullGray,rgb,frame,width,height,rows,errorsOnly);
         int legacy=new ReferenceLayout(width,height).feedbackHeight();
-        if(rows!=legacy&&!frame.troopOverflow&&!frame.rallyTooLate)observeAt(fullGray,frame,width,height,legacy,errorsOnly);
+        if(rows!=legacy&&!frame.troopOverflow&&!frame.rallyTooLate)observeAt(fullGray,rgb,frame,width,height,legacy,errorsOnly);
     }
-    private void observeAt(Mat fullGray,BearFlow.Frame frame,int width,int height,int rows,boolean errorsOnly){
-        Mat small=new Mat();
+    private void observeAt(Mat fullGray,Mat rgb,BearFlow.Frame frame,int width,int height,int rows,boolean errorsOnly){
+        Mat small=new Mat(),thumb=new Mat();
         try{
             Imgproc.resize(fullGray,small,new Size(324,rows),0,0,Imgproc.INTER_AREA);
+            if(rgb!=null&&!rgb.empty()&&rgb.channels()>=3)
+                Imgproc.resize(rgb,thumb,new Size(162,rows/2),0,0,Imgproc.INTER_AREA);
             // Only skip a negative dialog search for a byte-identical input.
             // Always locate all actionable controls again on the new screenshot.
-            Mat previous=rows==Math.round(height*324f/width)?clearFrame:clearLegacy;
-            if(errorsOnly&&previous.rows()==rows&&Core.norm(previous,small,Core.NORM_INF)==0)return;
+            NoDialog previous=rows==Math.round(height*324f/width)?clearFrame:clearLegacy;
+            if(errorsOnly&&previous.same(small,thumb))return;
             // Find the short button first. Exhaustively matching long error
             // sentences on every normal map frame consumed most of the scan.
-            Point cancelButton=hit(small,cancel,new Rect(0,rows/4,324,rows*3/4));
+            Rect area=new Rect(0,rows/4,324,rows-rows/4);
+            Point cancelButton=dialogButton(small,cancel,area,buttonBand(thumb,area,true));
             Point warning=cancelButton==null?null:near(small,lateBody,cancelButton,
                     -10-lateBody.cols()/2.,-135-lateBody.rows()/2.,140+lateBody.cols()/2.,-35+lateBody.rows()/2.);
             double warningScale=VisualAnchor.scale(warning);
@@ -77,8 +131,9 @@ final class FeedbackVision implements AutoCloseable {
                 frame.formation|=formationAnchor(small,rows)!=null;
             }
             Mat[] bodies={body,bodyV2},buttons={button,buttonV2};
+            Rect blue=buttonBand(thumb,area,false);
             for(int i=0;i<bodies.length;i++){
-                Point ok=hit(small,buttons[i],new Rect(0,rows/4,324,rows*3/4));
+                Point ok=dialogButton(small,buttons[i],area,blue);
                 Point text=ok==null?null:near(small,bodies[i],ok,-35-bodies[i].cols()/2.,-130-bodies[i].rows()/2.,35+bodies[i].cols()/2.,-35+bodies[i].rows()/2.);
                 // Specific error + aligned button; the title may be covered by a floating control.
                 double q=VisualAnchor.scale(text);
@@ -86,13 +141,8 @@ final class FeedbackVision implements AutoCloseable {
                     frame.troopOverflow=true;frame.dialogOkX=(int)Math.round(ok.x*width/324);frame.dialogOkY=(int)Math.round(ok.y*height/rows);break;
                 }
             }
-            if(errorsOnly&&!frame.troopOverflow&&!frame.rallyTooLate)small.copyTo(previous);
-        }finally{small.release();}
-    }
-    private List<Point> hits(Mat screen,Mat template,Rect region){
-        List<Point> result=new ArrayList<>();
-        for(VisualLocator.Match m:VisualLocator.findAdaptive(screen,template,region,.88,8,true))result.add(VisualAnchor.from(m,template));
-        return result;
+            if(errorsOnly&&!frame.troopOverflow&&!frame.rallyTooLate)previous.remember(small,thumb);
+        }finally{thumb.release();small.release();}
     }
     List<RallyOrder.Detection> rallies(Mat fullGray,Mat fullColor,int width,int height){
         return rallies(fullGray,fullColor,width,height,java.util.Collections.emptyList());
@@ -141,15 +191,24 @@ final class FeedbackVision implements AutoCloseable {
         return result;
     }
     private Point formationAnchor(Mat gray,int rows){
-        List<Point> labels=hits(gray,formationLabel,new Rect(0,80,200,Math.max(0,rows*2/3-80)));
+        Rect area=new Rect(0,80,200,Math.max(0,rows*2/3-80));
+        // Normal layouts need a verified label and two leading flags, not
+        // eight label matches at every possible render scale.
+        List<VisualLocator.Match> nativeSize=VisualLocator.find(gray,formationLabel,area,.88,8,true);
+        Point anchor=confirmedFormation(gray,nativeSize);
+        if(anchor!=null)return anchor;
+        return confirmedFormation(gray,VisualLocator.findAdaptive(gray,formationLabel,area,.88,8,true,null,nativeSize));
+    }
+    private Point confirmedFormation(Mat gray,List<VisualLocator.Match> labels){
         labels.sort(java.util.Comparator.comparingDouble(p->p.x));
-        for(Point label:labels){
+        for(VisualLocator.Match match:labels){
+            Point label=VisualAnchor.from(match,formationLabel);
             if(PresetHighlight.hasLeadingPair(i->near(gray,preset[i],label,-35+33.5*i,-73.5,-15+33.5*i,-52.5)!=null))return label;
         }return null;
     }
     // Used only when an enabled deploy button is already visible. Downsample
     // once and confirm the label together with two leading flags on this frame.
-    boolean readFormation(Mat fullGray,int width,int height,BearFlow.Frame frame,Config config){
+    boolean readFormation(Mat fullGray,int width,int height,BearFlow.Frame frame,Config config,boolean readPresets){
         if(!ReferenceLayout.supported(width,height))return false;
         int rows=Math.round(height*324f/width);
         Mat small=new Mat();
@@ -157,7 +216,7 @@ final class FeedbackVision implements AutoCloseable {
             Imgproc.resize(fullGray,small,new Size(324,rows),0,0,Imgproc.INTER_AREA);
             Point anchor=formationAnchor(small,rows);
             if(anchor==null)return false;
-            readFlags(small,anchor,frame,width,height,config,rows);
+            if(readPresets)readFlags(small,anchor,frame,width,height,config,rows);
             return true;
         }finally{small.release();}
     }
