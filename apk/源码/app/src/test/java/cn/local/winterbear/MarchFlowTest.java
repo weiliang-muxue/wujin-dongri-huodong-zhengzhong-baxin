@@ -239,6 +239,61 @@ public class MarchFlowTest {
         assertEquals(Kind.JOIN,join.kind);assertEquals(1630,join.y);
         assertEquals(1,f.selectedPreset());
     }
+    private static BearFlow.Frame nextList(int y,int seconds,long age){
+        BearFlow.Frame f=list();f.rallyCards=true;f.screenWidth=1080;f.screenHeight=2400;
+        f.ageMillis=age;f.rows.clear();f.rows.add(new BearFlow.Row(0,964,y,true,seconds));
+        return f;
+    }
+    @Test public void changedRowAfterDispatchCanJoinWithoutAnotherCapture(){
+        MarchFlow f=afterFollowTap();
+        assertTrue(f.canScanNextRally(5900));
+        BearFlow.Decision d=f.next(nextList(1320,11,450),6250);
+        assertEquals(Kind.JOIN,d.kind);assertEquals(1320,d.y);assertEquals(964,d.x);
+        assertEquals(1,f.submitted);assertEquals(1,f.selectedPreset());
+        assertTrue(f.pendingInTime(6800));assertFalse(f.pendingInTime(6801));
+        f.complete(true,6300);
+        assertEquals(MarchFlow.Phase.FORMATION,f.phase);
+        assertEquals(Kind.PRESET,f.next(deploy(),6650).kind);
+    }
+    @Test public void verifyingTheSameOrUnclearRowRequiresAnotherList(){
+        for(int issue=0;issue<6;issue++){
+            MarchFlow f=afterFollowTap();
+            BearFlow.Frame page=nextList(1320,40,500);
+            if(issue==0)page=nextList(705,60,500);
+            if(issue==1)page.backX=0;
+            if(issue==2)page.rallyCards=false;
+            if(issue==3)page=nextList(1320,10,500);
+            if(issue==4)page=nextList(1320,60,1600);
+            if(issue==5)page=nextList(1320,60,1810);
+            BearFlow.Decision d=f.next(page,7400);
+            assertEquals(Kind.WAIT,d.kind);assertEquals(1,f.submitted);
+            assertFalse(f.pending());assertEquals(MarchFlow.Phase.FIND,f.phase);
+            assertEquals(1720,f.next(nextList(1720,35,100),8000).y);
+        }
+    }
+    @Test public void oldOrRejectedDispatchDoesNotJoinAnotherRally(){
+        MarchFlow f=afterFollowTap();
+        assertEquals(Kind.WAIT,f.next(nextList(1320,60,900),6200).kind);
+        assertEquals(0,f.submitted);assertEquals(MarchFlow.Phase.VERIFY,f.phase);
+        BearFlow.Frame page=nextList(1320,60,250);
+        page.troopOverflow=true;page.dialogOkX=540;page.dialogOkY=1540;
+        assertEquals(Kind.NAVIGATE,f.next(page,6600).kind);
+        assertEquals(0,f.submitted);assertEquals(0,f.nextPreset);
+        assertFalse(f.canScanNextRally(6650));
+    }
+    @Test public void noFastJoinAfterLastSlotOrLateConfirmation(){
+        MarchFlow f=flow();enter(f,5);
+        assertEquals(Kind.JOIN,f.next(list(),3000).kind);f.complete(true,3100);
+        assertEquals(Kind.PRESET,f.next(deploy(),4400).kind);f.complete(true,4500);
+        assertEquals(Kind.DEPLOY,f.next(deploy(0),5300).kind);f.complete(true,5400);
+        assertFalse(f.canScanNextRally(6000));
+        assertEquals(Kind.WAIT,f.next(nextList(1320,60,300),6500).kind);
+        assertEquals(MarchFlow.Phase.RETURN_MAP,f.phase);
+        f=afterFollowTap();
+        assertFalse(f.canScanNextRally(12400));
+        assertEquals(Kind.WAIT,f.next(nextList(1320,60,100),12400).kind);
+        assertEquals(MarchFlow.Phase.RETURN_MAP,f.phase);
+    }
     private static HuntMarches.Row clock(HuntMarches.Type type,int seconds){return new HuntMarches.Row(0,seconds,type);}
     private static BearFlow.Frame clocks(int used,HuntMarches.Row... rows){
         BearFlow.Frame frame=map(used);frame.queueClockSample=true;frame.queueRows=rows;return frame;
@@ -651,6 +706,59 @@ public class MarchFlowTest {
     static MarchFlow flow(){MarchFlow f=new MarchFlow();f.dry=false;for(int i=0;i<PresetOrder.COUNT;i++){f.enabled[i]=true;f.presetX[i]=100+i*100;f.presetY[i]=150;}f.start(1000);return f;}
     static BearFlow.Frame map(int used){BearFlow.Frame f=new BearFlow.Frame();f.map=true;f.marchUsed=used;f.specialMarch=SpecialMarchState.Visibility.ABSENT;f.shortcutX=950;f.shortcutY=800;return f;}
     static BearFlow.Frame hidden(){BearFlow.Frame f=map(-1);f.marchHidden=true;return f;}
+    @Test public void ordinaryFollowDoesNotRequireEitherALeaderOrASpecialBar(){
+        for(SpecialMarchState.Visibility visibility:SpecialMarchState.Visibility.values()){
+            for(int count:new int[]{-1,0,1,5,6}){
+                MarchFlow f=flow();
+                BearFlow.Frame first=count<0?hidden():map(count);
+                first.worldMapChrome=true;first.specialMarch=visibility;
+                assertEquals(Kind.WAIT,f.next(first,1100).kind);
+                assertEquals(Kind.WAIT,f.next(first,1400).kind);
+                assertEquals(count==6?Kind.WAIT:Kind.NAVIGATE,f.next(first,1700).kind);
+                if(count==6){assertEquals(6,f.queueClockCount());assertFalse(f.pending());}
+                else assertEquals(0,f.selectedPreset());
+            }
+            MarchFlow f=flow();BearFlow.Frame unreadable=map(-1);
+            unreadable.specialMarch=visibility;unreadable.worldMapChrome=true;
+            assertEquals(Kind.WAIT,f.next(unreadable,1100).kind);
+            assertEquals(Kind.WAIT,f.next(unreadable,2100).kind);
+            assertFalse(f.pending());assertEquals(MarchFlow.Phase.MAP,f.phase);
+        }
+    }
+    private static MarchFlow submittedLeader(){
+        MarchFlow f=flow();f.startParallel(1000,1);openRallyDialog(f,0);
+        assertEquals(Kind.NAVIGATE,f.next(rallyDialog(),3600).kind);f.complete(true,3700);
+        assertEquals(Kind.PRESET,f.next(deploy(0),4600).kind);f.complete(true,4700);
+        assertEquals(Kind.DEPLOY,f.next(deploy(0),5600).kind);f.complete(true,5700);
+        return f;
+    }
+    @Test public void firstMapAfterLeaderCountsButEntryNeedsNewMatchingCapture(){
+        MarchFlow f=submittedLeader();
+        BearFlow.Frame frame=hidden();frame.worldMapChrome=true;
+        frame.specialMarch=SpecialMarchState.Visibility.PRESENT;frame.shortcutX=888;
+        assertEquals(Kind.WAIT,f.next(frame,6600).kind);assertTrue(f.needsMapEntry());
+        frame.shortcutX=969;frame.ageMillis=250;
+        assertEquals(Kind.WAIT,f.next(frame,7200).kind);
+        frame.ageMillis=60;
+        BearFlow.Decision join=f.next(frame,7450);
+        assertEquals(Kind.NAVIGATE,join.kind);assertEquals(969,join.x);
+        assertEquals(1,f.selectedPreset());assertFalse(f.enabled[0]);
+        f=submittedLeader();assertEquals(Kind.WAIT,f.next(frame,6600).kind);
+        BearFlow.Frame full=map(6);full.specialMarch=SpecialMarchState.Visibility.PRESENT;
+        assertEquals(Kind.WAIT,f.next(full,7300).kind);
+        assertEquals(Kind.WAIT,f.next(full,8100).kind);assertEquals(6,f.queueClockCount());
+        assertFalse(f.pending());
+    }
+    @Test public void missingSubmittedSpecialNeverStopsOrdinaryFollowersOrReleasesLeader(){
+        MarchFlow f=submittedLeader();
+        BearFlow.Frame full=map(6);full.worldMapChrome=true;
+        for(long t=6600;t<=46600;t+=4000){
+            assertEquals(Kind.WAIT,f.next(full,t).kind);assertTrue(f.running);
+        }
+        assertEquals(Kind.WAIT,f.next(map(5),47500).kind);
+        assertEquals(Kind.NAVIGATE,f.next(map(5),48300).kind);
+        assertEquals(1,f.selectedPreset());assertFalse(f.enabled[0]);
+    }
     static BearFlow.Frame list(){BearFlow.Frame f=new BearFlow.Frame();f.header=true;f.rallyList=true;f.backX=60;f.backY=300;f.rows.add(new BearFlow.Row(0,900,700,true,60));return f;}
     static BearFlow.Frame deploy(){return deploy(0);}
     static BearFlow.Frame deploy(int active){BearFlow.Frame f=new BearFlow.Frame();f.activePreset=active;f.formation=true;f.deploy=true;f.travelSeconds=8;f.deployX=800;f.deployY=2200;f.backX=60;f.backY=300;java.util.Arrays.fill(f.savedPreset,true);return f;}
@@ -715,6 +823,66 @@ public class MarchFlowTest {
         f.bearX=x;f.bearY=y;f.bearSize=200;return f;
     }
     static BearFlow.Frame proactiveTarget(){return bearAt(6,320,910);}
+    @Test public void slowAnalysisDoesNotRepeatFullDelayOrAuthorizeAnOldBear(){
+        MarchFlow f=flow();
+        BearFlow.Frame map=hidden();map.ageMillis=320;
+        assertEquals(230,f.next(map,1600).retryMillis);
+        map.ageMillis=400;
+        assertEquals(Kind.WAIT,f.next(map,2050).kind); // captures 370 ms apart
+        assertEquals(Kind.NAVIGATE,f.next(map,2250).kind);
+        f=proactive(true);
+        BearFlow.Frame target=proactiveTarget();target.mapBearProbe=true;
+        target.ageMillis=2300;
+        assertEquals(100,f.next(target,3300).retryMillis);
+        assertEquals(Kind.WAIT,f.next(target,5700).kind);
+        assertEquals(MarchFlow.Phase.RALLY_TARGET,f.phase);
+        assertEquals(Kind.WAIT,f.next(target,8100).kind);
+        target.ageMillis=1500;
+        assertEquals(Kind.WAIT,f.next(target,9800).kind); // prior capture was too old again
+        assertEquals(MarchFlow.Phase.RALLY_TARGET,f.phase);
+        assertFalse(f.pending());
+        assertEquals(Kind.NAVIGATE,f.next(target,11400).kind);
+    }
+    @Test public void repeatedlySlowPairsYieldToFollowing(){
+        MarchFlow f=proactive(true);BearFlow.Frame target=proactiveTarget();
+        target.mapBearProbe=true;target.ageMillis=2300;
+        for(long t:new long[]{3300,5700,8100,10500,12900})assertEquals(Kind.WAIT,f.next(target,t).kind);
+        assertEquals(MarchFlow.Phase.MAP,f.phase);assertFalse(f.pending());
+        target.ageMillis=100;target.marchUsed=5;
+        assertEquals(Kind.WAIT,f.next(target,13400).kind);
+        assertEquals(Kind.NAVIGATE,f.next(target,14000).kind);
+        assertEquals(MarchFlow.Phase.ENTER_LIST,f.phase);
+    }
+    @Test public void mapProbeRequiresTwoStableFreshBearsAndAFreeSpecialSlot(){
+        MarchFlow f=proactive(true);
+        BearFlow.Frame a=proactiveTarget(),b=proactiveTarget();a.mapBearProbe=b.mapBearProbe=true;
+        b.bearX+=10;
+        assertEquals(Kind.WAIT,f.next(a,1100).kind);
+        assertEquals(Kind.WAIT,f.next(b,1200).kind);
+        BearFlow.Decision d=f.next(b,1460);
+        assertEquals(Kind.NAVIGATE,d.kind);assertEquals(b.bearX,d.x);assertEquals(b.bearY,d.y);
+        f=proactive(true);f.next(a,1100);
+        b.bearX+=120;
+        assertEquals(Kind.WAIT,f.next(b,1500).kind);
+        assertEquals(Kind.NAVIGATE,f.next(b,1850).kind);
+        f=proactive(true);f.next(a,1100);b.bearAmbiguous=true;
+        assertEquals(Kind.WAIT,f.next(b,1500).kind);
+        assertEquals(Kind.WAIT,f.next(a,1850).kind);
+        f=proactive(true);f.next(a,1100);
+        assertEquals(Kind.WAIT,f.next(a,3300).kind); // first location expired
+        f=proactive(true);f.next(a,1100);
+        a.specialMarch=SpecialMarchState.Visibility.PRESENT;
+        assertEquals(Kind.WAIT,f.next(a,1500).kind);assertFalse(f.pending());
+    }
+    @Test public void returningMapIsTheFirstReadingAndCannotReuseAnEarlierVacancy(){
+        MarchFlow f=flow();
+        BearFlow.Frame map=bearAt(5,300,800);map.shortcutX=978;
+        assertEquals(Kind.WAIT,f.next(map,1100).kind);
+        f.phase=MarchFlow.Phase.RETURN_MAP;
+        assertEquals(Kind.WAIT,f.next(map,1800).kind);
+        assertTrue(f.needsMapEntry());map.shortcutX=943;
+        assertEquals(943,f.next(map,2500).x);
+    }
     static BearFlow.Frame trapCard(){
         BearFlow.Frame f=new BearFlow.Frame();
         f.trapCard=true;f.rallyButtonX=320;f.rallyButtonY=610;return f;
@@ -955,7 +1123,8 @@ public class MarchFlowTest {
         assertEquals(Kind.DEPLOY,f.next(deploy(1),5600).kind);f.complete(true,5700);
         target.specialMarch=SpecialMarchState.Visibility.PRESENT;
         assertEquals(Kind.WAIT,f.next(target,6600).kind);
-        f.next(target,10000);assertEquals(Kind.NAVIGATE,f.next(target,10700).kind);f.complete(true,10800);
+        assertTrue(f.needsMapEntry());
+        assertEquals(Kind.NAVIGATE,f.next(target,7200).kind);f.complete(true,7300);
         long time=12300;
         for(int preset:new int[]{0,2,3,4,5,6}){sendFromList(f,time,preset);time+=5000;}
         assertEquals(7,f.submitted);assertEquals(MarchFlow.Phase.RETURN_MAP,f.phase);

@@ -143,17 +143,18 @@ public final class BearSessionReplayCheck {
     private void replay(){
         start(true);
         step("194",1000,Kind.WAIT);
-        step("195",2000,Kind.WAIT);
+        step("195",2000,Kind.NAVIGATE);
+        require(frame.mapBearProbe&&frame.bearSize>0&&!frame.bearAmbiguous,"Unconfirmed bear on second map");
         step("196",3000,Kind.WAIT);
-        step("196h",3500,Kind.NAVIGATE);
+        step("196h",3500,Kind.WAIT);
         step("200",7000,Kind.JOIN);
         step("202",9000,Kind.NAVIGATE);
         step("203",10000,Kind.PRESET);
         step("205",12000,Kind.DEPLOY);
         step("206",13000,Kind.WAIT);
         require(frame.specialMarch==SpecialMarchState.Visibility.PRESENT&&!flow.enabled[0],"Leader must stay reserved");
-        step("209",16000,Kind.WAIT);
-        step("210",17000,Kind.NAVIGATE);
+        step("209",16000,Kind.NAVIGATE);
+        step("210",17000,Kind.WAIT); // same map, never tap the shortcut twice
         step("220",18000,Kind.JOIN);
         require(flow.selectedPreset()==1,"Must follow with team 2 while team 1 leads");
         start(false);

@@ -5,6 +5,45 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class BearOverlayGuardTest {
+    @Test public void highFlagsAndMaskHaloStayClearOnBothClients(){
+        Box original=new Box(464,125,1080,335);
+        assertFalse(FloatingGuard.blocked(original,BearOverlayGuard.areas(1080,2400),22));
+        assertTrue(FloatingGuard.blocked(original,BearOverlayGuard.areas(1080,2400,true),22));
+        assertTrue(BearOverlayGuard.choosingTeam(MarchFlow.Phase.RALLY_FORMATION));
+        assertTrue(BearOverlayGuard.choosingTeam(MarchFlow.Phase.FORMATION));
+        assertTrue(BearOverlayGuard.choosingTeam(MarchFlow.Phase.SEND));
+        assertFalse(BearOverlayGuard.choosingTeam(MarchFlow.Phase.FIND));
+        assertFalse(BearOverlayGuard.fitsAboveFlags(1080,295,295));
+        assertFalse(BearOverlayGuard.fitsAboveFlags(1080,425,0));
+        assertFalse(BearOverlayGuard.fitsAboveFlags(1080,425,477));
+        assertTrue(BearOverlayGuard.fitsAboveFlags(1080,425,427));
+        for(int[] size:new int[][]{{720,1600},{1080,2400},{1080,1920},{1152,2376},{1344,2772},{1248,2004},{1440,3200}}){
+            int w=size[0],h=size[1];double s=w/1080.;
+            int gap=Math.round(8*BearOverlayGuard.panelScale(w,h,2.75f*(float)s));
+            int top=(int)(125*s);
+            float scale=FloatingGuard.controlScale(w,top,2.75f*(float)s);
+            int height=8+Math.round(44*scale)+Math.round(32*scale)+Math.round(30*scale);
+            Box panel=new Box(w-Math.round(w*.57f),top,w,top+height);
+            Box standalone=new Box((int)(50*s),(int)(246*s),(int)(816*s),(int)(351*s));
+            Box mini=new Box((int)(50*s),(int)(376*s),(int)(816*s),(int)(480*s));
+            assertTrue(panel.padded(gap).overlaps(standalone));
+            assertFalse(panel.padded(gap).overlaps(mini));
+            Box screen=new Box(0,panel.top,w,h-panel.top);
+            Box bear=FloatingGuard.place(panel,screen,BearOverlayGuard.areas(w,h,true),gap);
+            Box hunt=HuntOverlayGuard.place(panel,w,h,0,panel.top,0,panel.top,true);
+            for(Box clear:new Box[]{bear,hunt}){
+                assertNotNull(w+"x"+h,clear);
+                Box mask=clear.padded(clear==bear?gap:8);
+                assertFalse(mask.overlaps(standalone));assertFalse(mask.overlaps(mini));
+                assertTrue(mask.bottom<=Math.floor(h*.455f));
+                assertEquals(panel.width(),clear.width());assertEquals(panel.height(),clear.height());
+            }
+            Box back=FloatingGuard.place(bear,screen,BearOverlayGuard.areas(w,h),gap);
+            assertNotNull(w+"x"+h,back);
+            assertFalse(back.padded(gap).overlaps(mini));
+            assertTrue(BearOverlayGuard.inputClear(back,w*.925f,h*.394f,w*.925f,h*.394f,gap));
+        }
+    }
     @Test public void expandedPanelMovesClearOfPresetWithoutFolding(){
         for(int[] size:new int[][]{{720,1600},{1080,2400},{1152,2376},{1344,2772}}){
             int w=size[0],h=size[1];double s=w/1080.0;

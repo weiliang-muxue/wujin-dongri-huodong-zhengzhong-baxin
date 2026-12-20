@@ -152,6 +152,29 @@ final class HuntRejectionRuntimeCheck {
                 }
             }
             report.accept("Scaled alerts passed");
+            // The game may be inset inside a mini program, and an overlay
+            // can shift the view. Check both sides of the centred dialog.
+            for(int offset:new int[]{-220,220})for(float scale:new float[]{.7f,1.1f}){
+                for(int variant=0;variant<3;variant++){
+                    boolean late=variant==2;
+                    Bitmap image=Bitmap.createBitmap(1080,2400,Bitmap.Config.ARGB_8888);
+                    try{
+                        Canvas canvas=new Canvas(image);
+                        canvas.drawColor(0xff304765);
+                        canvas.translate(0,offset);
+                        canvas.scale(scale,scale,540,1200);
+                        drawDialog(config,canvas,1080,2400,variant==1?"_v2":"",0,late);
+                        Frame f=reader.verifyDispatch(image,Mode.BEAST);
+                        require(f.rejection==(late?Rejection.TOO_LATE:Rejection.TROOP_LIMIT),
+                                "Shifted alert "+offset+" "+scale+" "+variant);
+                        int[] tap=f.points[Kind.DISMISS.ordinal()];
+                        require(Math.abs(tap[0]-(540-(late?213:0)*scale))<24
+                                &&Math.abs(tap[1]-(1200+offset+320*scale))<24,"Shifted dismissal");
+                        checks++;
+                    }finally{image.recycle();}
+                }
+            }
+            report.accept("Shifted alerts passed");
             for(int[] size:new int[][]{{540,1200},{720,1600},{1080,2340},{1152,2376}}){
                 int w=size[0],h=size[1];
                 for(int variant=0;variant<3;variant++)for(int mask=0;mask<4;mask++){

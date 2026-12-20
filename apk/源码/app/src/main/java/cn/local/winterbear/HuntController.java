@@ -25,7 +25,7 @@ final class HuntController {
     private final OverlayRecovery overlayRecovery=new OverlayRecovery();
     private final ForegroundGate foregroundGate=new ForegroundGate();
     private final GestureGate gestures=new GestureGate();
-    private boolean gestureDispatched;
+    private boolean gestureDispatched,panelFitsAboveFlags;
     private int discardedClicks;
     private WindowManager.LayoutParams layout;private Box bounds;
     private HuntFlow flow;private HuntVision vision;private CounterOcr ocr;
@@ -69,6 +69,7 @@ final class HuntController {
             if(!OpenCVLoader.initLocal())throw new IllegalStateException("OpenCV");
             ocr=new CounterOcr(host.config().assets());vision=new HuntVision(host.config(),ocr::text);
         }catch(Exception e){update("识别组件未就绪，请重新打开助手");return;}
+        panelFitsAboveFlags=false;
         generation++;discardedClicks=0;overlayRecovery.reset();foregroundGate.reset();if(started)flow.resume(SystemClock.elapsedRealtime());else{flow.start(SystemClock.elapsedRealtime());started=true;}
         update("正在检查地图");tick();
     }
@@ -107,7 +108,8 @@ final class HuntController {
         publish();if(bounds==null){recoverOverlay();return false;}
         WindowMetrics metrics=wm.getCurrentWindowMetrics();Rect r=metrics.getBounds();
         Insets i=metrics.getWindowInsets().getInsetsIgnoringVisibility(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
-        Box clear=HuntOverlayGuard.place(bounds,r.width(),r.height(),i.left,i.top,i.right,i.bottom);
+        boolean protectFlags=!panelFitsAboveFlags&&(flow.phase==Phase.FORMATION||flow.phase==Phase.SEND);
+        Box clear=HuntOverlayGuard.place(bounds,r.width(),r.height(),i.left,i.top,i.right,i.bottom,protectFlags);
         if(clear==null){
             if(folding!=null&&folding.collapseAutomatically())return false;
             pause("当前屏幕没有可用浮窗位置，请退出分屏后继续");return false;
@@ -169,7 +171,10 @@ final class HuntController {
                         }
                         if(!gameAvailable())return;
                         overlayRecovery.reset();
-                        f.age=SystemClock.elapsedRealtime()-at;Action a=flow.next(f,SystemClock.elapsedRealtime());update(a.message);
+                        f.age=SystemClock.elapsedRealtime()-at;
+                        if(f.page==Page.FORMATION&&BearFlow.Frame.fresh(f.age))
+                            panelFitsAboveFlags=BearOverlayGuard.fitsAboveFlags(f.width,f.flags[0][1],f.flags[1][1]);
+                        Action a=flow.next(f,SystemClock.elapsedRealtime());update(a.message);
                         if(a.kind==Kind.WAIT){later(flow.nextScanDelay(SystemClock.elapsedRealtime()));return;}if(a.kind==Kind.STOP)return;
                         gesture(a,f,token,viewRevision,at,rotation);
                     });
@@ -219,7 +224,8 @@ final class HuntController {
                         gestureDispatched=false;
                         long now=SystemClock.elapsedRealtime();
                         flow.complete(true,now);
-                        later(flow.nextScanDelay(now));
+                        if(flow.running&&!dragging&&panel!=null)safePosition();
+                        if(flow.running)later(flow.nextScanDelay(now));
                     }
                     else pause("触控中断，请检查游戏后继续");
                 }

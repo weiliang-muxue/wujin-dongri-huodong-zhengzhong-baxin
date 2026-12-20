@@ -3,7 +3,7 @@ package cn.local.winterbear;
 /** The separate special march never consumes or releases an ordinary x/N slot. */
 final class SpecialMarchState {
     enum Visibility { UNKNOWN, PRESENT, ABSENT }
-    /** Clear map frames without the special bar after a submit before the run pauses. */
+    /** Diagnostic for a submitted team missing from clear maps. Only leader-only runs pause. */
     static final int UNSEEN_FRAMES=8;
     static final long UNSEEN_MILLIS=30_000;
     private boolean occupied,submitted,seen,known;

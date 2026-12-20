@@ -41,35 +41,65 @@ final class SpecialMarchVision implements AutoCloseable {
         }catch(Exception e){close();throw new IllegalStateException("特殊队列素材不可用",e);}
         finally{rgba.release();if(bitmap!=null)bitmap.recycle();}
     }
+    /** Keep the location with the verdict. A special heading below an ordinary
+     * row is not evidence that the ordinary heading has disappeared. */
+    static final class Heading {
+        static final Heading UNKNOWN=new Heading(SpecialMarchState.Visibility.UNKNOWN,null);
+        static final Heading ABSENT=new Heading(SpecialMarchState.Visibility.ABSENT,null);
+        final SpecialMarchState.Visibility visibility;
+        final VisualLocator.Match match;
+        private Heading(SpecialMarchState.Visibility state,VisualLocator.Match match){
+            this.visibility=state;this.match=match;
+        }
+        Heading(VisualLocator.Match match){this(SpecialMarchState.Visibility.PRESENT,match);}
+        boolean ownsOnlyRow(MarchPanel panel){
+            if(visibility!=SpecialMarchState.Visibility.PRESENT||match==null||!panel.singleRowWithoutHeading())return false;
+            // The cyan row control predicted this title position. Require the
+            // two characters here, not just somewhere in the left column.
+            return Math.abs(match.x-panel.anchor.x)<=match.width*.60
+                    &&Math.abs(match.y-panel.anchor.y)<=match.height*.90;
+        }
+        int ordinaryBottom(MarchPanel panel,int height){
+            // A faint title below x/N can only shorten the timer search.
+            // It cannot free a team or establish that a row is special.
+            if(match==null||panel.anchor==null||Math.abs(match.x-panel.anchor.x)>match.width)return height;
+            int top=(int)Math.floor(match.y-match.height*.5);
+            return top>panel.anchor.y+match.height&&top<height?top:height;
+        }
+    }
     SpecialMarchState.Visibility read(Mat normalizedGray,boolean unobstructedMap){
-        if(!unobstructedMap)return SpecialMarchState.Visibility.UNKNOWN;
+        return inspect(normalizedGray,unobstructedMap).visibility;
+    }
+    Heading inspect(Mat normalizedGray,boolean unobstructedMap){
+        if(!unobstructedMap)return Heading.UNKNOWN;
         // A broad column follows changes in ordinary march count and screen ratio;
         // there is no fixed Y position for the special heading.
         Rect area=new Rect(0,0,normalizedGray.cols()*37/100,normalizedGray.rows()*91/100);
         List<VisualLocator.Match> first=VisualLocator.find(normalizedGray,heading,area,.72,2,false);
         List<VisualLocator.Match> strong=new ArrayList<>();
         for(VisualLocator.Match m:first)if(m.confidence>=.86)strong.add(m);
-        if(strong.size()>1)return SpecialMarchState.Visibility.UNKNOWN;
+        if(strong.size()>1)return Heading.UNKNOWN;
         // Never release a special team on a weak border match. The two
         // characters must each match in the same position and scale, so an
         // ordinary march heading or a white timer cannot substitute for them.
         Rect titles=new Rect(0,0,normalizedGray.cols()*22/100,area.height);
         for(Mat ink:softHeadings){
-            int matched=0;
+            VisualLocator.Match matched=null;
             for(VisualLocator.Match m:VisualLocator.find(normalizedGray,ink,titles,.76,2,false)){
                 int x=(int)(m.x-m.width*.5),y=(int)(m.y-m.height*.5);
                 int mid=m.width/2;
                 if(!glyph(normalizedGray,ink,x,y,0,mid)||!glyph(normalizedGray,ink,x,y,mid,m.width))continue;
-                if(!strong.isEmpty()&&Math.abs(m.y-strong.get(0).y)>m.height)return SpecialMarchState.Visibility.UNKNOWN;
-                matched++;
+                if(matched!=null||(!strong.isEmpty()&&Math.abs(m.y-strong.get(0).y)>m.height))return Heading.UNKNOWN;
+                matched=m;
             }
-            if(matched>0)return matched==1?SpecialMarchState.Visibility.PRESENT:SpecialMarchState.Visibility.UNKNOWN;
+            if(matched!=null)return new Heading(matched);
         }
         // Keep fine proposals for small glyphs. A compact scan can turn a
         // 110% special heading into a false vacancy and trigger another rally.
         List<VisualLocator.Match> found=VisualLocator.findAdaptive(normalizedGray,heading,area,.86,2,true,null,strong);
-        if(found.size()==1)return SpecialMarchState.Visibility.PRESENT;
-        return found.isEmpty()&&first.isEmpty()?SpecialMarchState.Visibility.ABSENT:SpecialMarchState.Visibility.UNKNOWN;
+        if(found.size()==1)return new Heading(found.get(0));
+        if(found.isEmpty()&&first.size()==1)return new Heading(SpecialMarchState.Visibility.UNKNOWN,first.get(0));
+        return found.isEmpty()&&first.isEmpty()?Heading.ABSENT:Heading.UNKNOWN;
     }
     private static boolean glyph(Mat gray,Mat ink,int x,int y,int left,int right){
         Rect area=new Rect(x+left,y,right-left,ink.rows());

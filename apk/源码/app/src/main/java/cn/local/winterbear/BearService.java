@@ -61,6 +61,7 @@ public final class BearService extends AccessibilityService {
     private String taskSelectionTarget="";
     private final ArrayDeque<String> log=new ArrayDeque<>();
     private final Runnable tick=this::cycle;
+    private long lastBearCapture=-1;
     private BearFlow.Frame expiredObservation;
     private Config config;
     private WindowManager windows;
@@ -71,7 +72,7 @@ public final class BearService extends AccessibilityService {
     private Button runButton,setupButton,moreButton;
     private Box bubbleBounds;
     private long overlayRevision;
-    private boolean dragging,overlayMoving,bearRunStarted;
+    private boolean dragging,overlayMoving,bearRunStarted,panelFitsAboveFlags;
     private Matcher matcher;
     private String status="准备就绪",captureMode="";
     private int captureSlot,generation,captureId;
@@ -248,7 +249,7 @@ public final class BearService extends AccessibilityService {
             flow.stop();flow.start(now);
             flow.startRally(now,config.rallyTeam());
         }else{flow.stop();flow.start(now);}
-        bearRunStarted=true;
+        bearRunStarted=true;panelFitsAboveFlags=false;
         foregroundGate.reset();
         overlayRecovery.reset();
         if(controls!=null)controls.setVisibility(View.GONE);
@@ -325,7 +326,8 @@ public final class BearService extends AccessibilityService {
         // recognition targets. Masking a covered flag cannot reveal that flag.
         Rect screen=windows.getCurrentWindowMetrics().getBounds();
         Insets inset=windows.getCurrentWindowMetrics().getWindowInsets().getInsetsIgnoringVisibility(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
-        List<Box> areas=BearOverlayGuard.areas(screen.width(),screen.height());
+        boolean choosingTeam=flow.running&&!panelFitsAboveFlags&&BearOverlayGuard.choosingTeam(flow.phase);
+        List<Box> areas=BearOverlayGuard.areas(screen.width(),screen.height(),choosingTeam);
         // Respect custom anchors as well as the reference layout.
         for(String key:new String[]{"header","formation","back","world","alliance","war","rally_tab","deploy","march_anchor"}){
             int x=config.p.getInt(key+"X",0),y=config.p.getInt(key+"Y",0);
@@ -593,13 +595,17 @@ public final class BearService extends AccessibilityService {
         if(!interactive()){pause("屏幕关闭，已暂停");return;}
         if(!gameAvailable())return;
         if(capturing||flow.pending()){main.postDelayed(tick,700);return;}
+        // Bound screenshot frequency even when the new page matched quickly.
+        // Recognition and gesture time count towards the gap between captures.
+        long gap=SystemClock.elapsedRealtime()-lastBearCapture;
+        if(lastBearCapture>=0&&gap<400){main.postDelayed(tick,400-gap);return;}
         if(!prepareAnalysisOverlay()){if(flow.running)main.postDelayed(tick,250);return;}
         final long frameRevision=overlayRevision;
         final int token=generation;final Matcher current=matcher;final long snapshotTime=SystemClock.elapsedRealtime();
         final MarchFlow.Phase phase=flow.phase;
         final int clockCount=flow.queueClockCount();
-        final Matcher.Scan scan=!flow.needsMapEntry()?Matcher.Scan.NO_ENTRY:
-                flow.preferAlliance()?Matcher.Scan.ALLIANCE_FIRST:Matcher.Scan.FULL;
+        final Matcher.Scan scan=Matcher.scanFor(flow,snapshotTime);
+        lastBearCapture=snapshotTime;
         final BearFlow.Frame hint=expiredObservation;expiredObservation=null;
         screenshot(bitmap->{
             if(token!=generation||!flow.running){bitmap.recycle();return;}
@@ -625,6 +631,8 @@ public final class BearService extends AccessibilityService {
                     if(!gameAvailable())return;
                     if(previewCheck.accept(config.target(),config.width(),config.height(),result.map,result.marchUsed,result.marchCapacity,result.marchHidden,snapshotTime,SystemClock.elapsedRealtime()))config.markMapVerified(config.target(),config.width(),config.height(),result.marchUsed);
                     result.ageMillis=SystemClock.elapsedRealtime()-snapshotTime;
+                    if(BearOverlayGuard.choosingTeam(phase)&&result.formation&&result.deploy&&BearFlow.Frame.fresh(result.ageMillis))
+                        panelFitsAboveFlags=BearOverlayGuard.fitsAboveFlags(result.screenWidth,result.presetY[0],result.presetY[1]);
                     BearFlow.Decision decision=flow.next(result,SystemClock.elapsedRealtime());setStatus(decision.message);
                     if(config.p.getInt("nextPreset",0)!=flow.nextPreset)config.p.edit().putInt("nextPreset",flow.nextPreset).apply();
                     if(decision.kind==BearFlow.Kind.PAUSE){pause(decision.message);return;}
@@ -688,7 +696,12 @@ public final class BearService extends AccessibilityService {
                     if(!flow.running&&flow.expired(SystemClock.elapsedRealtime()))pause("已达到本次运行时长");
                     // Recheck each action as soon as its own settle window ends.
                     else if(!ok)pause("触控被打断，已暂停；未确认上车");
-                    else main.postDelayed(tick,Math.max(200,Math.min(850,flow.settleMillis(SystemClock.elapsedRealtime())+40)));
+                    else{
+                        // Use the game's transition time for any necessary
+                        // repositioning. cycle() still checks the final bounds.
+                        if(flow.running&&!dragging&&bubble!=null)prepareAnalysisOverlay();
+                        if(flow.running)main.postDelayed(tick,Math.max(200,Math.min(850,flow.settleMillis(SystemClock.elapsedRealtime())+40)));
+                    }
                 }
             },main);
             if(!accepted){gestureGate.cancel();pause("系统未接受触控操作，已暂停");}

@@ -19,10 +19,32 @@ final class BearOverlayGuard {
         return 2*Math.round(6*scale)+Math.round(40*scale)+Math.round(32*scale)+Math.round(48*scale)+Math.round(2*scale);
     }
     static List<Box> areas(int w,int h){
+        return areas(w,h,false);
+    }
+    static boolean choosingTeam(MarchFlow.Phase phase){
+        return phase==MarchFlow.Phase.FORMATION||phase==MarchFlow.Phase.SEND||
+                phase==MarchFlow.Phase.RALLY_FORMATION;
+    }
+    // Placement hint only. Keep the panel still on a lower strip once two
+    // leading flags agree. Never use a previous flag as a tap coordinate.
+    static boolean fitsAboveFlags(int width,int firstY,int secondY){
+        return width>0&&Math.min(firstY,secondY)>=width*.385f&&Math.abs(firstY-secondY)<=width*.018f;
+    }
+    static List<Box> areas(int w,int h,boolean choosingTeam){
         List<Box> a=new ArrayList<>();
         a.add(FloatingGuard.normalized(w,h,0,0,.38f,.29f)); // back and page title
-        a.add(new Box(0,(int)Math.ceil(w*.33f),w,(int)Math.ceil(h*.29f))); // flags and troop count
+        // At 1080 wide the standalone client puts flags at y=295 while
+        // the mini program puts them at y=425. Protect the entire gold
+        // border, including the screenshot mask halo, before selecting.
+        int flagTop=choosingTeam?(int)Math.floor(w*.20f):(int)Math.ceil(w*.33f);
+        a.add(new Box(0,flagTop,w,(int)Math.ceil(h*.29f)));
         a.add(FloatingGuard.normalized(w,h,0,.18f,.37f,.91f)); // march and bear targets
+        // No list or map action can be sent during team selection. Leave room
+        // for the expanded panel over the portraits, above all dialog actions.
+        if(choosingTeam){
+            a.add(FloatingGuard.normalized(w,h,0,.455f,1,1));
+            return a;
+        }
         // Share the width-scaled top control lane with the hunt modes. A fixed
         // fraction of height truncates that lane on shorter Huawei displays.
         a.add(new Box((int)Math.floor(w*.80f),Math.max((int)Math.floor(h*.15f),(int)Math.ceil(w*.33f)),w,(int)Math.ceil(h*.91f))); // red entry and green +

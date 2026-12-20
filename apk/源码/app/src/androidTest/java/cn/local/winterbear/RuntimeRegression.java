@@ -14,10 +14,11 @@ import org.junit.runner.notification.Failure;
 /** Runs the same flow tests on Android ART, plus real OpenCV / bundled ML Kit on private fixtures.
  * No gestures, accessibility changes, game launches, or network calls are made. */
 public final class RuntimeRegression extends Instrumentation {
-    private boolean followReplay,huntRejection,huntRoute;
+    private boolean followReplay,clientReplay,huntRejection,huntRoute;
     @Override public void onCreate(Bundle arguments){
         super.onCreate(arguments);
         followReplay=arguments!=null&&"true".equals(arguments.getString("bearFollow"));
+        clientReplay=arguments!=null&&"true".equals(arguments.getString("bearClients"));
         huntRejection=arguments!=null&&"true".equals(arguments.getString("huntRejection"));
         huntRoute=arguments!=null&&"true".equals(arguments.getString("huntRoute"));
         start();
@@ -43,6 +44,12 @@ public final class RuntimeRegression extends Instrumentation {
 
             File fixtures=new File(getTargetContext().getFilesDir(),"runtime-regression");
             Config config=Config.referenceProbe(getTargetContext());
+            if(clientReplay){
+                BearClientRuntimeCheck.run(config,new File(fixtures,"clients"),this::report);
+                output.putString("stream","PASS: Android standalone and mini program, simulated gestures.\n");
+                finish(Activity.RESULT_OK,output);
+                return;
+            }
             if(huntRoute){
                 HuntRouteRuntimeCheck.run(config,fixtures,this::report);
                 output.putString("stream","PASS: Android giant and beast search, OCR and formation, simulated gestures.\n");

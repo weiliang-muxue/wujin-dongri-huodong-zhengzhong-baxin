@@ -128,14 +128,14 @@ final class BearFollowRuntimeCheck {
         flow.startParallel(1000,config.rallyTeam());
         String[] frames={"194","195","196","196h","200","202","203","205","206","209","210","220"};
         long[] times={1000,2000,3000,3500,7000,9000,10000,12000,13000,16000,17000,18000};
-        Kind[] expected={Kind.WAIT,Kind.WAIT,Kind.WAIT,Kind.NAVIGATE,Kind.JOIN,Kind.NAVIGATE,
-                Kind.PRESET,Kind.DEPLOY,Kind.WAIT,Kind.WAIT,Kind.NAVIGATE,Kind.JOIN};
+        Kind[] expected={Kind.WAIT,Kind.NAVIGATE,Kind.WAIT,Kind.WAIT,Kind.JOIN,Kind.NAVIGATE,
+                Kind.PRESET,Kind.DEPLOY,Kind.WAIT,Kind.NAVIGATE,Kind.WAIT,Kind.JOIN};
         for(int i=0;i<frames.length;i++){
             Frame f=read(matcher,frames[i],flow.phase,flow.needsMapEntry()?Matcher.Scan.FULL:Matcher.Scan.NO_ENTRY);
             Decision d=flow.next(f,times[i]);
             report.accept(frames[i]+" "+d.kind+" "+d.message);
             check(d.kind==expected[i]&&flow.running&&!flow.enabled[0],"Active rally step "+frames[i]);
-            if(i==3)check(f.bearSize>0&&!f.bearAmbiguous&&d.x==f.bearX&&d.y==f.bearY,"Wrong bear");
+            if(i==1)check(f.mapBearProbe&&f.bearSize>0&&!f.bearAmbiguous&&d.x==f.bearX&&d.y==f.bearY,"Wrong bear");
             if(i==4)check(f.trapCard&&d.x==f.rallyButtonX,"Wrong card");
             if(i==7)check(f.activePreset==0,"Wrong active team");
             if(i==11)check(flow.submitted==1&&flow.selectedPreset()==1,"Leader reused after dispatch");

@@ -152,13 +152,11 @@ public class RallyRouteTest {
         m.presetX[0]=0; // Lost the only follower between navigation and list confirmation.
         assertEquals(Kind.WAIT,m.next(list(),2700).kind);
         assertEquals(MarchFlow.Phase.RETURN_MAP,m.phase);
-        Frame target=bearAt(1,770,1250);
+        Frame target=bearAt(1,770,1250);target.mapBearProbe=true;
         assertEquals(Kind.WAIT,m.next(target,3500).kind);
-        assertEquals(Kind.WAIT,m.next(target,4300).kind);
-        assertEquals(Kind.WAIT,m.next(target,4550).kind);
-        assertEquals(MarchFlow.Phase.RALLY_TARGET,m.phase);
-        assertEquals(Kind.WAIT,m.next(target,4800).kind);
-        assertEquals(Kind.NAVIGATE,m.next(target,5050).kind);
+        Decision open=m.next(target,4300);
+        assertEquals(Kind.NAVIGATE,open.kind);assertEquals(target.bearX,open.x);
+        m.complete(true,4370);assertEquals(MarchFlow.Phase.RALLY_CARD,m.phase);
     }
     @Test public void emptyOrExpiringListRechecksAReturningLeader(){
         for(boolean expiring:new boolean[]{false,true}){
@@ -202,10 +200,10 @@ public class RallyRouteTest {
         // letting the other six presets follow on fresh, matching readings.
         Frame target=bearAt(2,300,1000);
         assertEquals(550,m.next(target,8000).retryMillis);
-        assertEquals(Kind.WAIT,m.next(target,8550).kind);
+        assertTrue(m.needsMapEntry());
         target.marchUsed=3;
-        assertEquals(Kind.WAIT,m.next(target,9100).kind);
-        assertEquals(Kind.NAVIGATE,m.next(target,9650).kind);
+        assertEquals(Kind.WAIT,m.next(target,8550).kind);
+        assertEquals(Kind.NAVIGATE,m.next(target,9100).kind);
         assertEquals(MarchFlow.Phase.ENTER_LIST,m.phase);
         assertEquals(1,m.selectedPreset());
     }
@@ -238,7 +236,7 @@ public class RallyRouteTest {
         assertEquals(Kind.DEPLOY,m.next(deploy(0),7000).kind);m.complete(true,7100);
         here.specialMarch=SpecialMarchState.Visibility.PRESENT;
         assertEquals(Kind.WAIT,m.next(here,8000).kind);
-        assertEquals(Kind.WAIT,m.next(here,11100).kind);
+        assertEquals(Kind.WAIT,m.next(here,8400).kind); // still inside the minimum capture interval
         assertEquals(Kind.NAVIGATE,m.next(here,11800).kind);m.complete(true,11900);
         for(int slot=1;slot<=6;slot++){
             long t=13000+(slot-1)*4500L;

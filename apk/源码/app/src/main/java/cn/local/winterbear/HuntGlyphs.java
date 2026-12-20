@@ -74,16 +74,18 @@ final class HuntGlyphs implements AutoCloseable {
             HuntMarches.Row[] result=new HuntMarches.Row[count];int last=header;
             for(int i=0;i<count;i++){
                 MarchRowVision.Marker m=markers.get(i);
-                if(m.y-last<(i==0?28:35)||m.y-last>65)return null;
+                if(m.y-last<(i==0?28:35)||m.y-last>65||m.y+24>grayImage.rows())return null;
                 result[i]=new HuntMarches.Row(icon(image,scale,m.y,dx),anchoredTimer(image,scale,m.y,dx),m.type);last=m.y;
             }
             return result;
         }
-        HuntMarches.Row[] aligned=alignedRows(image,scale,header,count,dx,markers,numbers);
+        HuntMarches.Row[] aligned=alignedRows(image,scale,header,count,dx,markers,numbers,grayImage.rows());
         if(aligned!=null)return aligned;
         // Unknown icon styles retain the previous timer reader. Known resource
         // anchors still prevent those rows from inheriting a returned hunt slot.
-        int top=header+25,height=Math.min(345,(int)(image.getHeight()/scale)-top);
+        // The bitmap still contains both sections. Honor the same lower
+        // boundary as the icon search even when falling back to timer pixels.
+        int top=header+25,height=Math.min(345,Math.min(grayImage.rows(),(int)(image.getHeight()/scale))-top);
         if(height<32)return null;
         Bitmap strip=region(image,scale,55+dx,top,145+dx,top+height,180,height*2);
         if(strip==null)return null;
@@ -107,7 +109,7 @@ final class HuntGlyphs implements AutoCloseable {
         }finally{strip.recycle();}
     }
     /** Recover a missing icon only from a consistent visible row grid AND its clock. */
-    private HuntMarches.Row[] alignedRows(Bitmap image,double scale,int header,int count,int dx,List<MarchRowVision.Marker> markers,HuntVision.Numbers numbers){
+    private HuntMarches.Row[] alignedRows(Bitmap image,double scale,int header,int count,int dx,List<MarchRowVision.Marker> markers,HuntVision.Numbers numbers,int bottom){
         if(markers.size()<2||markers.size()>=count)return null;
         int pitch=Integer.MAX_VALUE;
         for(int i=1;i<markers.size();i++)pitch=Math.min(pitch,markers.get(i).y-markers.get(i-1).y);
@@ -126,6 +128,7 @@ final class HuntGlyphs implements AutoCloseable {
             HuntMarches.Row[] rows=new HuntMarches.Row[count];
             for(int i=0;i<count;i++){
                 int center=grid[i]==null?first+i*pitch:grid[i].y;
+                if(center+20+Math.max(4,(int)Math.ceil(pitch*.08))>bottom){valid=false;break;}
                 int seconds;
                 if(grid[i]!=null)seconds=anchoredTimer(image,scale,center,dx);
                 else{
@@ -195,7 +198,7 @@ final class HuntGlyphs implements AutoCloseable {
     }
     private int adaptiveTimer(Bitmap strip){
         int originalWidth=strip.getWidth(),originalHeight=strip.getHeight();byte[] gray=timerGray(strip);
-        int direct=timers.readSmall(gray,originalWidth,originalHeight);if(direct>=0)return direct;
+        int direct=timers.readMarchClock(gray,originalWidth,originalHeight);if(direct>=0)return direct;
         // Small fonts change shape when a display scale moves a stroke across a pixel.
         // Retry nearby sampling sizes with the same glyph confidence and HH:MM:SS
         // validation. Require independent sizes to agree; ambiguity stays unknown.

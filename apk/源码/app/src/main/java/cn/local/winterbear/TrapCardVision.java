@@ -50,9 +50,12 @@ final class TrapCardVision {
         return true;
     }
 
-    static void card(Mat rgba,Mat gray,Map<String,Mat> templates,FeedbackVision.Assets assets,BearFlow.Frame f){
+    // Text recognition can only succeed if checkTextButton could find a live
+    // orange control on this same frame. Reuse the contour scan done here.
+    static boolean card(Mat rgba,Mat gray,Map<String,Mat> templates,FeedbackVision.Assets assets,BearFlow.Frame f){
         Match target=null;
-        for(Rect area:HuntVision.orangeButtons(rgba)){
+        List<Rect> buttons=HuntVision.orangeButtons(rgba);
+        for(Rect area:buttons){
             // The blue damage ranking button lies next to, and is the same
             // width as, the orange action. Its location follows the moving card.
             double unit=area.width/148.;
@@ -64,7 +67,7 @@ final class TrapCardVision {
             VisualAnchor anchor=new VisualAnchor(cx,cy,unit);
             Match label=VisualLocator.uniqueAdaptive(gray,bear,VisualAnchor.near(anchor,-119,-184,12,-105),.78,false);
             if(label==null||Math.abs(label.width/(double)bear.cols()-unit)>.18*unit)continue;
-            if(target!=null)return;
+            if(target!=null)return false;
             target=action;
         }
         if(target!=null){
@@ -72,6 +75,7 @@ final class TrapCardVision {
             f.rallyButtonX=(int)Math.round(target.x*f.screenWidth/rgba.cols());
             f.rallyButtonY=(int)Math.round(target.y*f.screenHeight/rgba.rows());
         }
+        return !buttons.isEmpty();
     }
 
     // OCR also sees text in the map and chat behind the card. A text-only

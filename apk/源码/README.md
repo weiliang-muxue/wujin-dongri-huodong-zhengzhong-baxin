@@ -2,13 +2,19 @@
 
 JDK 17、Gradle 8.9、Android SDK 35 extension 15、Build Tools 35.0.0。设置 JAVA_HOME 与 ANDROID_HOME，或在不提交的 local.properties 中配置 sdk.dir。
 
-### 2.1.31 主动出征和跟车
+### 2.1.32 主动出征和跟车
 
 用 `gradlew.bat -PparallelInstall :app:testEngine :app:assembleRelease :app:lintRelease` 构建共存版。包名为 `cn.local.winterbear.parallel`，入口和无障碍服务均带版本号。省略 `-PparallelInstall` 会使用原包名 `cn.local.winterbear`。本工程默认用本机 Android 调试证书签署 release 构建，原包覆盖安装需要同一签名密钥。
 
-检查 `app/build/outputs/apk/release/app-release.apk`，使用 `python tools/verify_android_package.py app/build/outputs/apk/release/app-release.apk --version 2.1.31`。另用 Android Build Tools 的 `apksigner verify --print-certs` 与 `zipalign -c -P 16 -v 4` 校验签名和对齐。核实版本号为 2.1.31、构建号为 244，签名与 241 和 243 共存版相同，再复制到上一级，命名为 `无尽冬日助手-2.1.31-共存版-构建244.apk`。
+检查 `app/build/outputs/apk/release/app-release.apk`，使用 `python tools/verify_android_package.py app/build/outputs/apk/release/app-release.apk --version 2.1.32`。另用 Android Build Tools 的 `apksigner verify --print-certs` 与 `zipalign -c -P 16 -v 4` 校验签名和对齐。核对版本号和共存版签名后，复制到上一级，命名为 `无尽冬日助手-2.1.32.apk`。
 
-构建 244 选好跟车编队后，用 `TravelTimeVision` 读取当前出征按钮上方的时钟。读数须包含六个数字和两个分隔符，至少两次识别结果一致。剩余时间须达到 10 秒和本队行军时间加 2 秒两者中的较大值。触控发送前按单调时钟再次核对。对主动发起集结的编队不套用跟车倒计时。
+每次发布依次递增补丁版本号，例如 2.1.31 → 2.1.32 → 2.1.33。同步递增 Android 内部的 `versionCode` 以支持覆盖安装。首页版本、桌面名称和 APK 文件名只使用 `versionName` 标识版本。
+
+2.1.32 将普通行军与特殊行军分开。勾选主动时才保留发起队。普通队只按本次地图的空位证据跟车，特殊队计时不会参与普通队倒计时。返回地图的第一张清晰图片可计入两次核对，只有第二张图能提供点击位置。编队阶段按队旗高度调整悬浮窗，同时避开截图遮罩的边缘。
+
+可用 `-PparallelInstall -PemulatorTest :app:assembleDebug :app:assembleDebugAndroidTest` 编译模拟器回放。准备本地私有测试帧后运行 `adb shell am instrument -w -e bearClients true cn.local.winterbear.parallel.test/cn.local.winterbear.RuntimeRegression`。测试读取应用私有目录 `files/runtime-regression/clients/` 的 1080×2400 PNG，命名规则和时间点见 `BearClientRuntimeCheck.java`。该测试只模拟决策，没有游戏输入。录屏和测试帧均不随源码或应用分发。
+
+选好跟车编队后，用 `TravelTimeVision` 读取当前出征按钮上方的时钟。读数须包含六个数字和两个分隔符，至少两次识别结果一致。剩余时间须达到 10 秒和本队行军时间加 2 秒两者中的较大值。触控发送前按单调时钟再次核对。对主动发起集结的编队不套用跟车倒计时。
 
 勾选「主动出征」会预留一支编队。只有点「打开游戏并开始」才会请求启动已绑定的游戏，点「试识别」只预览。启动过程先核对前台应用和两张新地图截图，之后才允许按任务执行。游戏内「切换 → 打熊」沿用原来点「开始」后才保存的方式。
 

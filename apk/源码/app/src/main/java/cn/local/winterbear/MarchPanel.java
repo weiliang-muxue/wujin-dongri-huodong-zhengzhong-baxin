@@ -33,6 +33,11 @@ final class MarchPanel {
     static MarchPanel uncertain(){return new MarchPanel(null,0,-1,-1,true);}
     boolean hasCount(){return MarchCount.valid(used,capacity);}
     boolean absent(){return !drawer && !countConflict && anchor==null && visibleRows==0;}
+    // Only fromRows infers a heading from a button and timer. A real
+    // "行军" title with an unreadable x/N must still wait for a clear reading.
+    boolean singleRowWithoutHeading(){
+        return !drawer&&!countConflict&&!hasCount()&&anchor!=null&&visibleRows==1;
+    }
 
     // Downsample only to shortlist the dark and light blue tabs. Text and row
     // matching still use the full normalized frame and independently verify the panel.

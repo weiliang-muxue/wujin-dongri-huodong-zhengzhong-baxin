@@ -77,18 +77,28 @@ final class FeedbackVision implements AutoCloseable {
             if(orange)Core.inRange(thumb,new Scalar(165,28,0,0),new Scalar(255,186,116,255),mask);
             else Core.inRange(thumb,new Scalar(24,94,166,0),new Scalar(154,208,255,255),mask);
             Imgproc.findContours(mask,contours,hierarchy,Imgproc.RETR_EXTERNAL,Imgproc.CHAIN_APPROX_SIMPLE);
-            int top=rows,bottom=0;
+            int top=rows,bottom=0,left=area.width,right=0;
             for(MatOfPoint contour:contours){
                 Rect r=Imgproc.boundingRect(contour);
                 if(r.width<20||r.height<6||r.width<r.height*1.5||r.width>r.height*7
                         ||(r.y+r.height)*2<area.y||Imgproc.contourArea(contour)<r.area()*.40)continue;
+                // Only the additional, scaled search uses these proposals. A
+                // confirmation button is below the dialog text near the centre.
+                // Exclude hero tiles near the top and the fixed bottom toolbar,
+                // which otherwise expand the search across the entire page.
+                // Allow the full 0.5x–2x range plus a shifted game viewport.
+                int centreY=2*r.y+r.height;
+                if(centreY<rows/2-64||centreY>rows/2+260)continue;
                 int pad=Math.max(12,r.height);
+                left=Math.min(left,2*r.x-2*pad);
+                right=Math.max(right,2*(r.x+r.width)+2*pad);
                 top=Math.min(top,2*r.y-pad);
                 bottom=Math.max(bottom,2*(r.y+r.height)+pad);
             }
             if(top>=bottom)return null;
             top=Math.max(area.y,top);
-            return new Rect(0,top,area.width,Math.min(rows,bottom)-top);
+            left=Math.max(0,left);
+            return new Rect(left,top,Math.min(area.width,right)-left,Math.min(rows,bottom)-top);
         }finally{for(MatOfPoint c:contours)c.release();mask.release();hierarchy.release();}
     }
     private Point dialogButton(Mat gray,Mat template,Rect area,Rect band){

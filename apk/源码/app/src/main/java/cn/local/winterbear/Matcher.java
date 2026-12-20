@@ -48,6 +48,10 @@ final class Matcher implements AutoCloseable {
     private SpecialMarchVision specialVision;
     private TrapBearVision trapVision;
     private boolean recoverToMap;
+    private Mat lastRallyButton;
+    private org.opencv.core.Rect lastRallyArea;
+    private MarchFlow.Phase openingPage;
+    private int transitionChecks;
     void recoverToMap(boolean value){recoverToMap=value;}
     Matcher(Config config) {
         this(config,new CounterOcr(config::openAsset));
@@ -113,6 +117,40 @@ final class Matcher implements AutoCloseable {
         Imgproc.resize(rgba,mapSmall,new Size(540,mapRows),0,0,Imgproc.INTER_AREA);
         Imgproc.cvtColor(mapSmall,mapGray,Imgproc.COLOR_RGBA2GRAY);
         mapReady=true;
+    }
+    // A tap may complete before the game replaces the previous card/dialog.
+    // A small comparison can only request another capture, never a gesture.
+    private void rememberRallyButton(BearFlow.Frame f){
+        boolean card=f.trapCard;
+        int px=card?f.rallyButtonX:f.rallyStartX,py=card?f.rallyButtonY:f.rallyStartY;
+        int x=(int)Math.round(px*mapSmall.cols()/(double)f.screenWidth);
+        int y=(int)Math.round(py*mapRows/(double)f.screenHeight);
+        if(x<48||x+48>mapSmall.cols()||y<14||y+14>mapRows)return;
+        if(lastRallyButton==null)lastRallyButton=new Mat();
+        lastRallyArea=new org.opencv.core.Rect(x-48,y-14,96,28);
+        Mat patch=mapSmall.submat(lastRallyArea);
+        try{patch.copyTo(lastRallyButton);}finally{patch.release();}
+        openingPage=card?MarchFlow.Phase.RALLY_DIALOG:MarchFlow.Phase.RALLY_FORMATION;
+        transitionChecks=2;
+    }
+    private boolean previousRallyButtonVisible(MarchFlow.Phase phase,BearFlow.Frame f){
+        if(openingPage==null)return false;
+        if(phase==openingPage&&transitionChecks>0){
+            transitionChecks--;
+            prepareMap();
+            if(lastRallyArea.y+lastRallyArea.height<=mapRows){
+                Mat patch=mapSmall.submat(lastRallyArea);
+                try{
+                    if(Core.norm(patch,lastRallyButton,Core.NORM_L1)<=patch.total()*3*5){
+                        stage="等待集结页面切换";
+                        f.rallySwitchPending=true;
+                        return true;
+                    }
+                }finally{patch.release();}
+            }
+        }
+        openingPage=null;
+        return false;
     }
     private Mat template(String key) {
         if(templates.containsKey(key)) return templates.get(key);
@@ -200,7 +238,12 @@ final class Matcher implements AutoCloseable {
         if(hits.isEmpty())return null;
         return hits.get(0);
     }
-    enum Scan { FULL, NO_ENTRY, MAP_CHECK, ALLIANCE_FIRST }
+    enum Scan { FULL, NO_ENTRY, MAP_CHECK, ALLIANCE_FIRST, NEXT_RALLY }
+    static Scan scanFor(MarchFlow flow,long now){
+        if(flow.canScanNextRally(now))return Scan.NEXT_RALLY;
+        if(!flow.needsMapEntry())return Scan.NO_ENTRY;
+        return flow.preferAlliance()?Scan.ALLIANCE_FIRST:Scan.FULL;
+    }
     BearFlow.Frame observe(){return observe(null,null);}
     BearFlow.Frame observe(MarchFlow.Phase phase,BearFlow.Frame expired){return observe(phase,expired,-1);}
     BearFlow.Frame observe(MarchFlow.Phase phase,BearFlow.Frame expired,int clockCount) {
@@ -213,6 +256,13 @@ final class Matcher implements AutoCloseable {
         boolean mapOnly=scan==Scan.MAP_CHECK;
         stage="识别页面";
         BearFlow.Frame f=new BearFlow.Frame();
+        MarchPanel initialPanel=null;
+        if(recoverToMap&&phase==MarchFlow.Phase.MAP&&!mapOnly&&!config.dry()){
+            if(navigation==null)navigation=new HuntVision(config::openAsset,(b,r)->"");
+            prepareMap();
+            initialPanel=navigation.initialBearMap(currentBitmap,mapSmall,mapGray,mapRows);
+            if(initialPanel!=null)recoverToMap=false;
+        }
         if(recoverToMap){
             if(navigation==null)navigation=new HuntVision(config::openAsset,(b,r)->"");
             HuntFlow.Frame page=navigation.navigation(currentBitmap);
@@ -231,19 +281,22 @@ final class Matcher implements AutoCloseable {
         if(config.activeRally() && (phase==MarchFlow.Phase.RALLY_CARD||phase==MarchFlow.Phase.RALLY_DIALOG)){
             stage=phase==MarchFlow.Phase.RALLY_CARD?"核对陷阱和集结按钮":"确认发起集结窗口";
             prepareMap();
+            if(previousRallyButtonVisible(phase,f))return f;
             if(navigation==null)navigation=new HuntVision(config::openAsset,(b,r)->"");
-            navigation.bearControls(mapSmall,mapGray,config::openAsset,phase==MarchFlow.Phase.RALLY_CARD,f);
-            if(f.trapCard||f.rallyStartX>0)return f;
-            List<RallyWords.Line> text=counter.controls(currentBitmap,new Rect(w/20,height/6,w*19/20,height*5/6));
-            if(phase==MarchFlow.Phase.RALLY_CARD)RallyWords.card(text,f);
-            else RallyWords.dialog(text,f);
-            TrapCardVision.checkTextButton(mapSmall,f);
-            if(f.trapCard||f.rallyStartX>0)return f;
+            boolean canReadText=navigation.bearControls(mapSmall,mapGray,config::openAsset,phase==MarchFlow.Phase.RALLY_CARD,f);
+            if(!f.trapCard&&f.rallyStartX<=0&&canReadText){
+                List<RallyWords.Line> text=counter.controls(currentBitmap,new Rect(w/20,height/6,w*19/20,height*5/6));
+                if(phase==MarchFlow.Phase.RALLY_CARD)RallyWords.card(text,f);
+                else RallyWords.dialog(text,f);
+                TrapCardVision.checkTextButton(mapSmall,f);
+            }
+            if(f.trapCard||f.rallyStartX>0){rememberRallyButton(f);return f;}
             // If the card did not open, a clean map is needed to resume following.
-            f.map=mapPanel()!=null;
+            f.map=mapPanel(true)!=null;
             return f;
         }
-        boolean expectMap=phase==MarchFlow.Phase.MAP || phase==MarchFlow.Phase.RETURN_MAP || phase==MarchFlow.Phase.RALLY_TARGET;
+        boolean expectMap=phase==MarchFlow.Phase.MAP || phase==MarchFlow.Phase.RETURN_MAP
+                ||phase==MarchFlow.Phase.RALLY_TARGET || phase==MarchFlow.Phase.RALLY_VERIFY;
         Hit header=null,formation=null,deploy=null,softDeploy=null;
         boolean checkedStrip=false,readFlags=false;
         boolean choosingTeam=phase==MarchFlow.Phase.FORMATION||phase==MarchFlow.Phase.SEND
@@ -258,6 +311,7 @@ final class Matcher implements AutoCloseable {
             preparePixels();
             feedback().observeErrors(gray,color,f,w,height);
             if(f.troopOverflow||f.rallyTooLate)return f;
+            if(phase==MarchFlow.Phase.RALLY_FORMATION&&previousRallyButtonVisible(phase,f))return f;
         }
         boolean returning=dismissing||phase==MarchFlow.Phase.RETURN_MAP||phase==MarchFlow.Phase.RETURN_LIST;
         boolean expectFormation=choosingTeam||returning
@@ -281,7 +335,7 @@ final class Matcher implements AutoCloseable {
         }
         boolean targetOnly=!mapOnly&&config.activeRally()&&(phase==MarchFlow.Phase.RALLY_TARGET
                 ||(config.dry()&&phase==MarchFlow.Phase.MAP));
-        MarchPanel panel=expectMap?mapPanel(targetOnly):null;
+        MarchPanel panel=initialPanel!=null?initialPanel:expectMap?mapPanel(targetOnly):null;
         if(mapOnly&&panel==null)return f;
         if(panel==null){
             boolean formFirst=choosingTeam||dismissing||phase==MarchFlow.Phase.RETURN_LIST;
@@ -314,17 +368,34 @@ final class Matcher implements AutoCloseable {
             }
         }
         f.map=panel!=null;
-        if(!mapOnly&&config.activeRally()&&f.map){
+        boolean specialOnly=false;
+        int ordinaryBottom=mapRows;
+        boolean readingClocks=phase==MarchFlow.Phase.MAP&&clockCount>0;
+        if(f.map&&((!mapOnly&&config.activeRally())||readingClocks||panel.singleRowWithoutHeading())){
             if(specialVision==null)specialVision=new SpecialMarchVision(config::openAsset);
-            f.specialMarch=specialVision.read(mapGray,!panel.drawer);
+            SpecialMarchVision.Heading special=specialVision.inspect(mapGray,!panel.drawer);
+            f.specialMarch=special.visibility;
+            // Map connection, follow-only and parallel runs share the same
+            // ordinary queue. Never send the special "1" to the x/N reader.
+            specialOnly=special.ownsOnlyRow(panel);
+            if(readingClocks)ordinaryBottom=special.ordinaryBottom(panel,mapRows);
         }
-        if(!mapOnly&&phase==MarchFlow.Phase.RALLY_VERIFY&&f.map)return f;
-        if(targetOnly&&f.map){
-            if(!panel.drawer&&(config.dry()||f.specialMarch==SpecialMarchState.Visibility.ABSENT)){
-                stage="在地图中寻找白熊";
-                if(trapVision==null)trapVision=new TrapBearVision(config::openAsset);
-                trapVision.locate(mapGray,f);
+        // The field remains interactive behind a bear card. A clear ordinary
+        // count (or a genuinely absent strip) can still allow following. Avoid
+        // running OCR on a covered x/N or tapping the bear behind the card.
+        boolean unreadable=f.map&&!panel.drawer&&!panel.absent()&&!specialOnly&&!panel.hasCount();
+        if(f.map&&!panel.drawer&&(unreadable||(!mapOnly&&config.activeRally()
+                &&f.specialMarch==SpecialMarchState.Visibility.ABSENT))){
+            BearFlow.Frame cover=new BearFlow.Frame();
+            cover.screenWidth=w;cover.screenHeight=height;
+            navigation.bearControls(mapSmall,mapGray,config::openAsset,true,cover);
+            if(cover.trapCard){
+                f.specialMarch=SpecialMarchState.Visibility.UNKNOWN;
+                if(unreadable||targetOnly){f.map=false;return f;}
             }
+        }
+        if(targetOnly&&f.map){
+            if(!panel.drawer&&(config.dry()||f.specialMarch==SpecialMarchState.Visibility.ABSENT))findTrap(f);
             return f;
         }
         f.header=header!=null||f.rallyList;
@@ -362,9 +433,9 @@ final class Matcher implements AutoCloseable {
             }
         }
         if(f.map){
-            Rect count=panel.counter(currentBitmap,w/540.);
+            Rect count=specialOnly?null:panel.counter(currentBitmap,w/540.);
             boolean manualCounter=manualMarch();
-            if(!panel.drawer && !panel.countConflict && (count==null || manualCounter)){
+            if(!panel.drawer && !panel.countConflict && (!specialOnly||manualCounter) && (count==null || manualCounter)){
                 Rect calibrated=calibratedMarchCounter(w,height);
                 if(calibrated!=null)count=calibrated;
             }
@@ -379,15 +450,26 @@ final class Matcher implements AutoCloseable {
                 }
             }
             if(panel.allIdle)f.marchUsed=0;
-            f.worldMapChrome=true;f.marchHidden=count==null && panel.absent();
+            f.worldMapChrome=true;f.marchHidden=count==null&&(panel.absent()||specialOnly);
             if(mapOnly)return f;
-            if(phase==MarchFlow.Phase.MAP && clockCount>0 && f.marchUsed==clockCount){
+            // A clear bear can be visible only briefly between attack effects.
+            // Use this very map for the leader's two independent observations.
+            // Never pre-scan a card-covered count, drawer or occupied special bar.
+            if((phase==MarchFlow.Phase.MAP||phase==MarchFlow.Phase.RETURN_MAP)&&!panel.drawer
+                    &&config.activeRally()&&!config.dry()&&f.specialMarch==SpecialMarchState.Visibility.ABSENT
+                    &&(f.marchHidden||MarchCount.valid(f.marchUsed,f.marchCapacity))){
+                findTrap(f);
+                f.mapBearProbe=true;
+            }
+            if(readingClocks&&f.marchUsed==clockCount){
                 stage="读取行军队列倒计时";
                 f.queueClockSample=true;
-                f.queueRows=navigation.queueClocks(currentBitmap,mapGray,panel,clockCount);
+                Mat ordinary=ordinaryBottom<mapRows?mapGray.rowRange(0,ordinaryBottom):mapGray;
+                try{f.queueRows=navigation.queueClocks(currentBitmap,ordinary,panel,clockCount);}
+                finally{if(ordinary!=mapGray)ordinary.release();}
                 return f;
             }
-            if(scan==Scan.NO_ENTRY)return f;
+            if(scan==Scan.NO_ENTRY||phase==MarchFlow.Phase.RALLY_VERIFY)return f;
             if(phase!=null && (f.marchUsed>=f.marchCapacity ||(f.marchUsed<0 && !f.marchHidden)
                     || phase==MarchFlow.Phase.VERIFY || phase==MarchFlow.Phase.RETURN_MAP))return f;
             stage="识别地图入口";
@@ -418,12 +500,14 @@ final class Matcher implements AutoCloseable {
             return f;
         }
         if(f.rallyList)f.rallyCards=rallyBands()>0;
-        // Verification only needs the page/dispatch controls. Picking rows or
-        // reading their clocks here can make the map-return confirmation itself stale.
+        // Most verification frames need only the page controls. Only a fresh
+        // list with free capacity can supply the next join on this same frame.
+        if(phase==MarchFlow.Phase.VERIFY&&(scan!=Scan.NEXT_RALLY||!f.rallyList
+                ||!f.rallyCards||f.backX<=0||f.backY<=0||!automaticLayout()||config.customRallyReady()))return f;
         if(f.rallyList && (phase==MarchFlow.Phase.MAP || phase==MarchFlow.Phase.RETURN_MAP
-                || phase==MarchFlow.Phase.VERIFY || phase==MarchFlow.Phase.FORMATION || phase==MarchFlow.Phase.SEND))return f;
+                || phase==MarchFlow.Phase.FORMATION || phase==MarchFlow.Phase.SEND))return f;
         if(phase==MarchFlow.Phase.RALLY_VERIFY || phase==MarchFlow.Phase.RETURN_MAP
-                || (phase==MarchFlow.Phase.RETURN_LIST && !f.rallyList) || phase==MarchFlow.Phase.VERIFY)return f;
+                || (phase==MarchFlow.Phase.RETURN_LIST && !f.rallyList))return f;
         if(f.formation||f.deploy){
             stage="识别预设编队";
             for(int i=0;i<f.savedPreset.length;i++){
@@ -611,15 +695,17 @@ final class Matcher implements AutoCloseable {
         int width=48,height=(int)Math.round(width*(double)color.rows()/color.cols());
         Mat small=new Mat();
         try{
-            Imgproc.resize(color,small,new Size(width,height),0,0,Imgproc.INTER_AREA);
-            byte[] rgb=new byte[height*width*3];
+            // The 540-wide copy is also used to find the tab and row buttons.
+            prepareMap();
+            Imgproc.resize(mapSmall,small,new Size(width,height),0,0,Imgproc.INTER_AREA);
+            byte[] rgb=new byte[height*width*4];
             small.get(0,0,rgb);
             int lastBand=-1,lastCard=-100;
             rallyBands=0;
             for(int y=0;y<height;y++){
                 int red=0,pale=0;
                 for(int x=3;x<width-3;x++){
-                    int pos=(width*y+x)*3;
+                    int pos=(width*y+x)*4;
                     int r=rgb[pos]&255,g=rgb[pos+1]&255,b=rgb[pos+2]&255;
                     if(r>115&&r<216&&r>g+42&&Math.abs(g-b)<32)red++;
                     if(r>208&&g>181&&b>170)pale++;
@@ -686,8 +772,62 @@ final class Matcher implements AutoCloseable {
             }
         }finally{button.release();target.release();}
     }
+    // On a standard list, first locate the whole column at half reference
+    // size. Every card must be accounted for. Only the original templates,
+    // colour test and live countdown can authorize a join.
+    private List<RallyOrder.Detection> referenceRows(){
+        int count=rallyBands();
+        if(count<1||count>8)return null;
+        Mat icon=normalized("join_reference"),join=template("join_reference");
+        Mat rgb=colorTemplates.get("join_reference"),bear=template("bear_reference");
+        int bearX=(int)Math.round(config.p.getInt("bear_referenceX",0)*scale);
+        if(icon==null||join==null||rgb==null||bear==null||bearX<=0)return null;
+        int left=mapGray.cols()*7/10,top=mapRows/6;
+        org.opencv.core.Rect area=new org.opencv.core.Rect(left,top,mapGray.cols()-left,mapRows*94/100-top);
+        List<VisualLocator.Match> marks=VisualLocator.find(mapGray,icon,area,.74,count+1,false);
+        if(marks.size()!=count)return null;
+        List<RallyOrder.Detection> rows=new ArrayList<>();
+        marks.sort(java.util.Comparator.comparingDouble(m->m.y));
+        int last=-1;
+        for(VisualLocator.Match mark:marks){
+            int x=(int)Math.round(mark.x*gray.cols()/mapGray.cols());
+            int y=(int)Math.round(mark.y*gray.rows()/mapRows);
+            if(last>=0&&y-last<gray.cols()*.34)return null;
+            last=y;
+            int pad=Math.max(4,gray.cols()/100);
+            org.opencv.core.Rect button=new org.opencv.core.Rect(x-join.cols()/2-pad,y-join.rows()/2-pad,
+                    join.cols()+2*pad,join.rows()+2*pad);
+            VisualLocator.Match plus=VisualLocator.unique(gray,join,button,.74,false);
+            if(plus==null)return null;
+            if(!VisualLocator.sameColor(color,rgb,plus,35)){
+                // A disabled grey + is common just after a successful join.
+                // Other colours or partial buttons need the full search.
+                int l=(int)Math.round(plus.x-plus.width/2.),t=(int)Math.round(plus.y-plus.height/2.);
+                Mat patch=color.submat(t,t+plus.height,l,l+plus.width);
+                try{
+                    double[] c=Core.mean(patch).val;
+                    if(Math.max(c[0],Math.max(c[1],c[2]))-Math.min(c[0],Math.min(c[1],c[2]))>28)return null;
+                }finally{patch.release();}
+                continue;
+            }
+            if(plus.confidence<config.threshold())return null;
+            int margin=Math.max(8,gray.cols()/36);
+            org.opencv.core.Rect face=new org.opencv.core.Rect(bearX-bear.cols()/2-margin,y-bear.rows()/2-margin,
+                    bear.cols()+2*margin,bear.rows()+2*margin);
+            VisualLocator.Match target=VisualLocator.unique(gray,bear,face,config.threshold(),false);
+            if(target==null)return null;
+            rows.add(new RallyOrder.Detection((int)Math.round(target.x/scale),(int)Math.round(target.y/scale),
+                    (int)Math.round(plus.x/scale),(int)Math.round(plus.y/scale),true,
+                    Math.min(target.confidence,plus.confidence)));
+        }
+        return rows.isEmpty()?null:rows;
+    }
     private List<RallyOrder.Detection> standardRallies(int w,int height){
         List<RallyOrder.Detection> detections=new ArrayList<>();
+        if(automaticLayout()){
+            List<RallyOrder.Detection> confirmed=referenceRows();
+            if(confirmed!=null)return confirmed;
+        }
         if(config.p.getBoolean("referenceLayout",false)&&!config.p.getBoolean("manualCalibration",false)
                 && !possibleGreenButton())return detections;
         if(automaticLayout()&&contentTop()>0&&Math.abs(contentAspect()-1)<=.15){
@@ -722,6 +862,11 @@ final class Matcher implements AutoCloseable {
         detections.removeIf(d->!d.available&&recorded.stream().anyMatch(r->Math.abs(d.x-r.x)<=rowDistance()&&Math.abs(d.y-r.y)<=rowDistance()));
         detections.addAll(recorded);
         return detections;
+    }
+    private void findTrap(BearFlow.Frame f){
+        stage="在地图中寻找白熊";
+        if(trapVision==null)trapVision=new TrapBearVision(config::openAsset);
+        trapVision.locate(mapGray,f);
     }
     private MarchPanel mapPanel(){return mapPanel(false);}
     private MarchPanel mapPanel(boolean targetOnly){
@@ -941,6 +1086,8 @@ final class Matcher implements AutoCloseable {
         return result;
     }
     @Override public void close() {
+        if(lastRallyButton!=null){lastRallyButton.release();lastRallyButton=null;}
+        openingPage=null;
         if(trapVision!=null)trapVision.close();
         if(specialVision!=null)specialVision.close();
         if(navigation!=null)navigation.close();

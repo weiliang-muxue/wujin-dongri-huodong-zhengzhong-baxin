@@ -54,6 +54,13 @@ final class MarchFlow {
         return !dry&&(phase==Phase.ENTER_LIST||
                 (phase==Phase.MAP&&stableReads>0&&clockCount<=0&&(!activeRally||parallel)));
     }
+    // Only look for another rally if this follow actually went out, and a
+    // different preset and a recently checked ordinary slot are still free.
+    boolean canScanNextRally(long now){
+        return !dry&&phase==Phase.VERIFY&&charged&&remaining>0&&checkedAt>=0
+                &&now-checkedAt<CAPACITY_MAX_AGE&&now-phaseSince<7000
+                &&remainingMillis(now)>=8000&&choosePreset()>=0;
+    }
     int selectedPreset(){return selected;}
     private final PresetConfirmation confirmation=new PresetConfirmation();
     void start(long now){
@@ -153,6 +160,15 @@ final class MarchFlow {
     boolean expired(long now){return now>=deadline;}
     long remainingMillis(long now){return Math.max(0,deadline-now);}
     private void resetEvidence(){stableUsed=-9;stableCapacity=-1;stableReads=0;}
+    private void firstReading(int used,int capacity,long capturedAt){
+        stableUsed=used;stableCapacity=capacity;stableSince=capturedAt;stableReads=1;
+    }
+    // Confirmation intervals compare capture times, not the completion
+    // times of recognition. Do not pay the analysis time twice. Leave time
+    // between screenshots and keep every age/position check on the next frame.
+    private static long nextReading(Frame f,long interval){
+        return Math.max(100,Math.min(interval,Math.max(420,interval)-f.ageMillis));
+    }
     private void clearEntryAttempts(){entryAttempts=0;shortcutFailed=false;}
     private boolean secondBlockedList(Frame f,long now){
         if(!f.rallyCards){firstBlockedList=-1;return false;}
@@ -219,6 +235,24 @@ final class MarchFlow {
     }
     private Decision pause(String message){stop();return new Decision(Kind.PAUSE,0,0,message);}
     private Decision act(Kind kind,int x,int y,Phase next,String message){pending=kind;afterAction=next;return new Decision(kind,x,y,message);}
+    private Row firstOpenRally(Frame f,long now){
+        return f.rows.stream().filter(r->r.order>=0&&r.available&&r.x>0&&r.y>0
+                &&CountdownDigits.canJoin(r.secondsLeft,f.ageMillis)
+                &&(now>=avoidRowUntil||Math.abs(r.y-failedRowY)>60))
+                .min(Comparator.comparingInt(r->r.order)).orElse(null);
+    }
+    private Decision join(Row row,Frame f,long now){
+        firstBlockedList=-1;
+        if(checkedAt<0||now-checkedAt>=CAPACITY_MAX_AGE||remaining<=0){
+            returnToMap(now);return waitFor("找到可加入的巨熊，先确认剩余空位");
+        }
+        if(remainingMillis(now)<8000)return waitFor("本轮即将结束，停止新上车");
+        selected=choosePreset();
+        if(selected<0){retryAt=now+8000;returnToMap(now);return waitFor("本轮已检查全部预设，稍后重查");}
+        lastJoinY=row.y;charged=false;markerMissingSince=travelUnclearAt=latestDeployAt=-1;
+        rallyDeadline=now+row.secondsLeft*1000L-f.ageMillis;
+        return act(Kind.JOIN,row.x,row.y,Phase.FORMATION,"点击绿色＋ · 预设 "+(selected+1)+" · 本批余 "+remaining+" 次");
+    }
     private int choosePreset(){
         int available=0;
         for(int preset=0;preset<enabled.length;preset++){
@@ -237,6 +271,9 @@ final class MarchFlow {
     }
     private Decision unrecognized(long now,String message){
         if(unknownSince<0)unknownSince=now;
+        if(now-phaseSince<1800&&(phase==Phase.FORMATION||phase==Phase.ENTER_LIST
+                ||phase==Phase.RALLY_CARD||phase==Phase.RALLY_DIALOG||phase==Phase.RALLY_FORMATION))
+            return new Decision(Kind.WAIT,0,0,message+" · 正在重新识别",260);
         if(now-unknownSince<15000)return waitFor(message+" · 正在重新识别");
         if(seenMap&&(phase==Phase.ENTER_LIST||phase==Phase.FIND))
             return new Decision(Kind.WAIT,0,0,"请显示集结列表或野外地图 · 自动复查",1500);
@@ -251,7 +288,7 @@ final class MarchFlow {
         long seconds=Math.max(0,now-phaseSince)/1000;
         if(seconds>=7)
             return new Decision(Kind.WAIT,0,0,"出征未确认 · 请回到地图，自动复查",1500);
-        return new Decision(Kind.WAIT,0,0,"出征已点击 · 核对页面 "+seconds+" 秒",500);
+        return new Decision(Kind.WAIT,0,0,"出征已点击 · 核对页面 "+seconds+" 秒",seconds<2?260:500);
     }
     private Decision navigate(int node,int x,int y,long now,String message){
         if(lastNav==node)return now-phaseSince>8000?
@@ -299,20 +336,33 @@ final class MarchFlow {
             return null;
         }
         resetEvidence();clearClock();unknownSince=-1;
-        if(clearMapAt<0||capturedAt<clearMapAt||capturedAt-clearMapAt>6000)clearMapAt=capturedAt;
+        if(clearMapAt<0||capturedAt<clearMapAt||capturedAt-clearMapAt>6000){
+            clearMapAt=capturedAt;bearAt=-1;
+            if(f.mapBearProbe&&hasTrap(f))rememberTrap(f,capturedAt);
+        }else if(!f.mapBearProbe||!hasTrap(f)){
+            bearAt=-1;
+        }
         if(specialMarch.confirmingReturn())
-            return new Decision(Kind.WAIT,0,0,"正在确认特殊队列回城",750);
+            return new Decision(Kind.WAIT,0,0,"正在确认特殊队列回城",nextReading(f,750));
         if(capturedAt-clearMapAt<200)
-            return new Decision(Kind.WAIT,0,0,"正在确认特殊队列空闲",250);
-        clearMapAt=bearAt=openedAt=markerMissingSince=-1;
+            return new Decision(Kind.WAIT,0,0,"正在确认特殊队列空闲",nextReading(f,250));
+        clearMapAt=openedAt=markerMissingSince=-1;
         rallyPresetChosen=false;confirmation.reset();
         phase=Phase.RALLY_TARGET;phaseSince=now;waitUntil=now;
+        if(f.mapBearProbe&&hasTrap(f))return locateTrap(f,now);
+        bearAt=-1;
         return new Decision(Kind.WAIT,0,0,"第 "+rallyTeam+" 队主动发起 · 寻找白熊",200);
+    }
+    private static boolean hasTrap(Frame f){
+        return !f.bearAmbiguous&&f.bearSize>0&&f.bearX>0&&f.bearX<f.screenWidth
+                &&f.bearY>0&&f.bearY<f.screenHeight;
+    }
+    private void rememberTrap(Frame f,long capturedAt){
+        bearAt=capturedAt;bearX=f.bearX;bearY=f.bearY;bearSize=f.bearSize;
     }
     private Decision locateTrap(Frame f,long now){
         long capture=now-f.ageMillis;
-        if(f.bearAmbiguous||f.bearSize<=0||f.bearX<=0||f.bearX>=f.screenWidth
-                ||f.bearY<=0||f.bearY>=f.screenHeight){
+        if(!hasTrap(f)){
             bearAt=-1;
             String reason=f.bearAmbiguous?"发现多个目标":"未看清白熊";
             if(now-phaseSince>=1800)return retryTarget(now,reason);
@@ -320,19 +370,25 @@ final class MarchFlow {
         }
         // A moving map can put a different building under the previous position.
         // Require a second, recent capture; always tap the match on that capture.
-        if(bearAt<0||capture<bearAt||capture-bearAt>2000
-                ||Math.hypot(f.bearX-bearX,f.bearY-bearY)>.12*Math.min(bearSize,f.bearSize)
-                ||Math.abs(f.bearSize-bearSize)>.16*bearSize){
-            bearAt=capture;bearX=f.bearX;bearY=f.bearY;bearSize=f.bearSize;
-            if(now-phaseSince>=3500)return retryTarget(now,"白熊位置还在变化");
+        boolean same=bearAt>=0&&capture>=bearAt
+                &&Math.hypot(f.bearX-bearX,f.bearY-bearY)<=.12*Math.min(bearSize,f.bearSize)
+                &&Math.abs(f.bearSize-bearSize)<=.16*bearSize;
+        if(!same||capture-bearAt>2000){
+            rememberTrap(f,capture);
+            // A slow first inference can exhaust a pair even on a stationary
+            // map. Discard it and allow a bounded new pair before yielding.
+            if(same&&now-phaseSince>=6000)return retryTarget(now,"两次截图间隔过长");
+            if(!same&&now-phaseSince>=3500)return retryTarget(now,"白熊位置还在变化");
         }
-        if(capture-bearAt<200)return new Decision(Kind.WAIT,0,0,"已找到白熊 · 确认地图停稳",250);
+        if(capture-bearAt<200)return new Decision(Kind.WAIT,0,0,"已找到白熊 · 确认地图停稳",nextReading(f,250));
         bearAt=-1;
         return act(Kind.NAVIGATE,f.bearX,f.bearY,Phase.RALLY_CARD,"打开白熊所在的狩猎陷阱");
     }
     private Decision rallyStep(Frame f,long now){
         if(dry)return waitFor("只识别模式，不主动发起集结");
         if(f.troopOverflow||f.rallyTooLate)return pause("主动集结出征被游戏拒绝，请处理当前提示后继续");
+        if(f.rallySwitchPending)
+            return new Decision(Kind.WAIT,0,0,"等待集结页面切换",nextReading(f,320));
         if(phase==Phase.RALLY_TARGET){
             if(!f.map){bearAt=-1;return unrecognized(now,"请回到野外地图，保持白熊可见");}
             if(now<nextSearchAt){bearAt=-1;return waitFor("刚取消派兵，稍后重新检查目标");}
@@ -373,7 +429,7 @@ final class MarchFlow {
             if(px<=0||py<=0)return unrecognized(now,"第 "+(selected+1)+" 个队伍还未取样");
             if(!rallyPresetChosen)return act(Kind.PRESET,px,py,Phase.RALLY_FORMATION,"选择第 "+(selected+1)+" 个队伍");
             switch(confirmation.check(selected,f.activePreset,now-f.ageMillis)){
-                case WAIT:return waitFor(PresetConfirmation.waiting(selected));
+                case WAIT:return new Decision(Kind.WAIT,0,0,PresetConfirmation.waiting(selected),300);
                 case RETRY:return act(Kind.PRESET,px,py,Phase.RALLY_FORMATION,"重新选择第 "+(selected+1)+" 个队伍");
                 case STOP:return pause(PresetConfirmation.failed(selected));
                 case READY:break;
@@ -390,11 +446,20 @@ final class MarchFlow {
                     // back to the normal join loop instead of rallying again.
                     int slot=rallyTeam-1;
                     if(slot>=0&&slot<enabled.length)attemptedMask|=1<<slot;
-                    // The deploy gesture has already settled. Start a fresh pair
-                    // of ordinary readings while the special team stays reserved.
+                    // A fresh, unambiguous map after deployment is already the
+                    // first ordinary reading. Never reuse its controls or a
+                    // reading from before deployment. The next capture must agree.
                     phase=Phase.MAP;phaseSince=now;waitUntil=now+500;unknownSince=-1;checkedAt=-1;
                     resetEvidence();clearClock();
-                    return new Decision(Kind.WAIT,0,0,"第 "+(slot+1)+" 队已提交 · 独立确认特殊队列，继续跟车",550);
+                    if(f.map&&f.worldMapChrome){
+                        if(MarchCount.valid(f.marchUsed,f.marchCapacity))
+                            firstReading(f.marchUsed,f.marchCapacity,now-f.ageMillis);
+                        else if(f.marchHidden&&!MarchCount.valid(f.marchUsed))
+                            firstReading(-2,knownCapacity,now-f.ageMillis);
+                    }
+                    if(stableReads>0)waitUntil=now-f.ageMillis+500;
+                    return new Decision(Kind.WAIT,0,0,"第 "+(slot+1)+" 队已提交 · 独立确认特殊队列，继续跟车",
+                            stableReads>0?nextReading(f,550):550);
                 }
                 phase=Phase.RALLY_TARGET;phaseSince=now;waitUntil=now+3000;unknownSince=-1;checkedAt=-1;
                 return new Decision(Kind.WAIT,0,0,"已提交第 "+submitted+" 次主动集结 · 等待特殊队列确认回城",3000);
@@ -425,7 +490,9 @@ final class MarchFlow {
         }
         if(activeRally){
             specialMarch.observe(f.map?f.specialMarch:SpecialMarchState.Visibility.UNKNOWN,now-f.ageMillis);
-            if(specialMarch.neverAppeared())
+            // Keep the leader reserved when its status cannot be proven.
+            // The ordinary slots do not depend on that confirmation.
+            if(!parallel&&specialMarch.neverAppeared())
                 return pause("主动集结已提交，但地图上持续未识别到“特殊”行军栏，请确认是否出征成功，或检查特殊栏是否被遮挡");
         }
         if((f.map&&f.header)||(f.map&&f.formation)||(f.header&&f.formation))return pause("页面识别冲突，请重新取样");
@@ -459,6 +526,12 @@ final class MarchFlow {
         // Both rally modes own their screen while inside the rally click chain.
         if(rallyPhase())return rallyStep(f,now);
         if(activeRally&&!parallel&&phase!=Phase.RETURN_MAP)return rallyStep(f,now);
+        // A verified map on return is usable as the first reading. No controls
+        // were searched on this frame and earlier vacancy evidence is gone.
+        if(!dry&&phase==Phase.RETURN_MAP&&(!activeRally||parallel)&&f.map&&f.worldMapChrome
+                &&!f.rallyTooLate&&!f.troopOverflow&&(f.marchHidden||MarchCount.valid(f.marchUsed,f.marchCapacity))){
+            phase=Phase.MAP;phaseSince=now;unknownSince=-1;resetJoinBatch();resetEvidence();clearClock();
+        }
         if(!dry&&parallel){
             Decision leader=checkLeader(f,now);
             if(leader!=null)return leader;
@@ -511,10 +584,10 @@ final class MarchFlow {
             // can still agree with one slow result between them. Both the used
             // count and the capacity (x/N) must agree.
             if(reading!=stableUsed || capacity!=stableCapacity || capturedAt<stableSince || capturedAt-stableSince>10000){
-                stableUsed=reading;stableCapacity=capacity;stableSince=capturedAt;stableReads=1;
+                firstReading(reading,capacity,capturedAt);
             }else if(capturedAt-stableSince>=500)stableReads++;
             // The second reading only needs a capture at least 500 ms later.
-            if(stableReads<2)return new Decision(Kind.WAIT,0,0,marchHidden?"地图未显示行军栏 · 确认后直接尝试加入":"行军 "+MarchCount.format(reading,capacity)+" · 再确认一次",550);
+            if(stableReads<2)return new Decision(Kind.WAIT,0,0,marchHidden?"地图未显示行军栏 · 确认后直接尝试加入":"行军 "+MarchCount.format(reading,capacity)+" · 再确认一次",nextReading(f,550));
             if(!marchHidden)knownCapacity=capacity;
             if(forecastCount!=reading)clearClock();
             if(reading<=0 || (!singleObserved && reading<=baselineUsed)){singleDispatched=false;bearMarch=null;}
@@ -558,7 +631,7 @@ final class MarchFlow {
                     return waitFor("行军已变为 "+MarchCount.format(f.marchUsed,f.marchCapacity)+"，等待返回");
                 }
                 if(lastNav>=0){
-                    if(now-f.ageMillis-phaseSince<3000)return waitFor("等待集结列表打开");
+                    if(now-f.ageMillis-phaseSince<3000)return new Decision(Kind.WAIT,0,0,"等待集结列表打开",300);
                     shortcutFailed=lastNav==SHORTCUT;
                     lastNav=-1;unknownSince=-1;checkedAt=-1;remaining=0;phase=Phase.MAP;
                     resetEvidence();clearClock();
@@ -592,18 +665,8 @@ final class MarchFlow {
         if(phase==Phase.FIND){
             if(!f.header||!f.rallyList||f.deploy)return unrecognized(now,"等待集结列表");
             unknownSince=-1;
-            Row row=f.rows.stream().filter(r->r.order>=0&&r.available&&r.x>0&&r.y>0&&CountdownDigits.canJoin(r.secondsLeft,f.ageMillis)&&(now>=avoidRowUntil||Math.abs(r.y-failedRowY)>60))
-                .min(Comparator.comparingInt(r->r.order)).orElse(null);
-            if(row!=null){
-                firstBlockedList=-1;
-                if(now-checkedAt>CAPACITY_MAX_AGE){returnToMap(now);return waitFor("找到可加入的巨熊，先确认剩余空位");}
-                if(remainingMillis(now)<8000)return waitFor("本轮即将结束，停止新上车");
-                selected=choosePreset();
-                if(selected<0){retryAt=now+8000;returnToMap(now);return waitFor("本轮已检查全部预设，稍后重查");}
-                lastJoinY=row.y;charged=false;markerMissingSince=travelUnclearAt=latestDeployAt=-1;
-                rallyDeadline=now+row.secondsLeft*1000L-f.ageMillis;
-                return act(Kind.JOIN,row.x,row.y,Phase.FORMATION,"点击绿色＋ · 预设 "+(selected+1)+" · 本批余 "+remaining+" 次");
-            }
+            Row row=firstOpenRally(f,now);
+            if(row!=null)return join(row,f,now);
             // A list of empty or expiring rallies can last the entire event.
             // Only the map can tell whether the independent leader has returned.
             if(parallel&&now-checkedAt>=SPECIAL_RECHECK_MS&&remainingMillis(now)>=12000){
@@ -646,7 +709,7 @@ final class MarchFlow {
             if(f.header){returnToList(now);avoidLastRow(now);return waitFor("集结状态已变化，继续下一队");}
             if(f.deploy&&!f.header&&!f.map){
                 switch(confirmation.check(selected,f.activePreset,now-f.ageMillis)){
-                    case WAIT:return waitFor(PresetConfirmation.waiting(selected));
+                    case WAIT:return new Decision(Kind.WAIT,0,0,PresetConfirmation.waiting(selected),300);
                     case STOP:return pause(PresetConfirmation.failed(selected));
                     case RETRY:
                         if(!f.savedPreset[selected]||f.presetX[selected]<=0||f.presetY[selected]<=0)
@@ -667,15 +730,22 @@ final class MarchFlow {
             return unrecognized(now,"等待出征按钮");
         }
         if(phase==Phase.VERIFY){
+            if(now-f.ageMillis<=phaseSince)return awaitDispatch(now);
             if((f.header||f.map)&&!f.deploy){
+                boolean nextList=canScanNextRally(now)&&f.header&&f.rallyList&&f.rallyCards
+                        &&f.backX>0&&f.backY>0&&f.screenWidth>0&&lastJoinY>0
+                        &&now-f.ageMillis-phaseSince>=300&&f.ageMillis<=1500;
                 submitted++;nextPreset=(selected+1)%PresetOrder.COUNT;attemptedMask|=1<<selected;charged=false;unknownSince=-1;
                 int presets=0;for(boolean active:enabled)if(active)presets++;
                 singleDispatched=presets==1;singleObserved=false;bearMarch=null;
                 if(f.header&&f.rallyList&&now-phaseSince<7000&&remaining>0&&choosePreset()>=0&&now-checkedAt<CAPACITY_MAX_AGE){
                     phase=Phase.FIND;phaseSince=now;
-                    // The list is already visible after deploy. Re-read its rows
-                    // promptly, never join from a row on the verification frame.
-                    return new Decision(Kind.WAIT,0,0,"第 "+(selected+1)+" 个预设已提交 · 留在列表继续下一队",300);
+                    // Use only a different row of the newly rendered list. If
+                    // the same + is still on screen it may be mid-refresh.
+                    Row next=nextList?firstOpenRally(f,now):null;
+                    if(next!=null&&Math.abs(next.y-lastJoinY)>Math.max(80,f.screenWidth/5))
+                        return join(next,f,now);
+                    return new Decision(Kind.WAIT,0,0,"第 "+(selected+1)+" 个预设已提交 · 留在列表继续下一队",nextReading(f,300));
                 }
                 returnToMap(now);
                 return new Decision(Kind.WAIT,0,0,"已离开出征页 · 回地图复查空位",300);
@@ -738,9 +808,11 @@ final class MarchFlow {
     // A fast follow-up screenshot is useful only when the next action still
     // requires an independent page/selection check on that new image.
     private static long settle(Kind kind,Phase destination){
-        if(kind==Kind.PRESET)return 300;
-        if(kind==Kind.JOIN||destination==Phase.DISMISS_LATE||destination==Phase.DISMISS_OVERFLOW)return 360;
-        if(kind==Kind.DEPLOY||destination==Phase.ENTER_LIST||destination==Phase.RALLY_FORMATION)return 420;
+        if(kind==Kind.PRESET)return 180;
+        if(kind==Kind.JOIN)return 240;
+        if(destination==Phase.DISMISS_LATE||destination==Phase.DISMISS_OVERFLOW)return 360;
+        if(kind==Kind.DEPLOY)return 320;
+        if(destination==Phase.ENTER_LIST||destination==Phase.RALLY_FORMATION||destination==Phase.RALLY_CARD)return 280;
         return 700;
     }
     void complete(boolean success,long now){

@@ -8,14 +8,15 @@ android {
         applicationId 'cn.local.winterbear'
         minSdk 30
         targetSdk 35
-        versionCode 244
-        versionName '2.1.31'
+        // Increment both for each release. Only versionName is shown to users.
+        versionCode 246
+        versionName '2.1.32'
         // A build made without the previous signing key can coexist with the original.
         if (project.hasProperty('parallelInstall')) {
             applicationIdSuffix '.parallel'
         }
         resValue 'string', 'launcher_name', project.hasProperty('parallelInstall') ? "无尽冬日助手 ${versionName}" : '无尽冬日助手'
-        resValue 'string', 'app_version_name', "${versionName} · 构建 ${versionCode}"
+        resValue 'string', 'app_version_name', versionName
         resValue 'string', 'app_version_label', "无尽冬日助手 ${versionName} · 正中靶心"
         testInstrumentationRunner 'cn.local.winterbear.RuntimeRegression'
         // Opt in only for local emulator checks; delivered APKs keep the two ARM ABIs.

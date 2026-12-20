@@ -110,6 +110,11 @@ def verify(apk: Path, version: str) -> dict:
     label = f'无尽冬日助手 {version} · 正中靶心'
     if not any(label.encode(encoding) in resources for encoding in ('utf-8', 'utf-16-le')):
         raise ValueError('APK is missing the visible version label: ' + label)
+    if tuple(map(int, version.split('.'))) >= (2, 1, 32):
+        if any('· 构建'.encode(enc) in resources for enc in ('utf-8', 'utf-16-le')):
+            raise ValueError('The home screen must show only the release version')
+        if not any((version + '\0').encode(enc) in resources for enc in ('utf-8', 'utf-16-le')):
+            raise ValueError('APK is missing the plain release version: ' + version)
     return {'apk': str(apk), 'version_label': label, 'legacy_multiplier_ocr': False,
             'direct_deploy_without_troop_ocr': direct_deploy,
             'hunt_stamina_budget_without_duration': stamina_budget,

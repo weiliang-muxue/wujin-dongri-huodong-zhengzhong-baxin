@@ -167,6 +167,12 @@ final class HuntVision implements AutoCloseable {
         return total==12&&orange>=9;
     }
     Frame navigation(Bitmap image){return observe(image,Mode.GIANT,true,Phase.MAP);}
+    // Recovery must check for the previous task's deployment page first.
+    // On a clear field, consume the ordinary panel from this same capture.
+    MarchPanel initialBearMap(Bitmap image,Mat small,Mat gray,int rows){
+        if(!ReferenceLayout.supported(image.getWidth(),image.getHeight())||blueDeploy(gray,small)!=null)return null;
+        return mapPanel(image,small,gray,rows);
+    }
     MarchPanel mapPanel(Bitmap image){
         if(!ReferenceLayout.supported(image.getWidth(),image.getHeight()))return null;
         int rows=(int)Math.round(image.getHeight()*540.0/image.getWidth());
@@ -178,12 +184,33 @@ final class HuntVision implements AutoCloseable {
     }
     /** Reuses the frame's already-normalized 540-wide maps; no second bitmap decode. */
     MarchPanel mapPanel(Bitmap image,Mat small,Mat gray,int rows){
+        if(nativeBearMap(small,gray,rows))return locateMarchPanel(image,gray,small);
         FieldMap map=fieldMap(image,gray,small,rows,true);
         return map==null?null:map.panel;
+    }
+    // Two distinct controls at the reference scale can establish the map.
+    // Never carry their positions between screenshots. Ambiguous, covered
+    // or scaled controls still go through the full field/drawer checks.
+    private boolean nativeBearMap(Mat small,Mat gray,int rows){
+        Mat city=templates.get("map_city"),search=templates.get("map_search");
+        if(city==null||search==null)return false;
+        VisualLocator.Match c=VisualLocator.unique(gray,city,
+                new org.opencv.core.Rect(390,rows*2/3,150,rows-rows*2/3),.88,true);
+        if(c==null)return false;
+        VisualLocator.Match s=VisualLocator.unique(gray,search,
+                new org.opencv.core.Rect(0,rows/2,120,rows-100-rows/2),.88,true);
+        if(s==null||c.x-s.x<=300||c.y-s.y<=150||c.y-s.y>=450)return false;
+        Mat rgb=new Mat();
+        try{
+            Imgproc.cvtColor(small,rgb,Imgproc.COLOR_RGBA2RGB);
+            return VisualLocator.sameColor(rgb,mapColors.get("map_city"),c,25);
+        }finally{rgb.release();}
     }
     // The target check consumes only map identity and drawer visibility. Keep
     // the normal map controls, including the march fallback if city is hidden.
     MarchPanel trapMap(Bitmap image,Mat small,Mat gray,int rows){
+        if(nativeBearMap(small,gray,rows))
+            return MarchPanel.drawerTabBand(small)==null?MarchPanel.uncertain():locateMarchPanel(image,gray,small);
         FieldMap map=fieldMap(image,gray,small,rows,false);
         if(map==null)return null;
         if(map.panel!=null)return map.panel;
@@ -264,6 +291,14 @@ final class HuntVision implements AutoCloseable {
             boolean checkFirst=searching||phase==Phase.RALLY||phase==Phase.FORMATION||phase==Phase.SEND
                     ||phase==Phase.VERIFY||phase==Phase.RECOVER;
             if(checkFirst&&readRejection(gray,small,f))return f;
+            // A bear run can restart on the formation left by the previous
+            // task. Do not exhaust all map, energy and hunt templates while
+            // the one-second lifetime of the return arrow is running out.
+            if(navigation&&blueDeploy(gray,small)!=null&&returnPage(gray,f,s)){
+                // A matching modal supersedes the page behind it.
+                readRejection(gray,small,f);
+                return f;
+            }
             if(searching){
                 // An open target can leave the entire search drawer visible.
                 if(observeTarget(image,s,gray,small,f))return f;
@@ -457,9 +492,10 @@ final class HuntVision implements AutoCloseable {
         }
         return clear>=10;
     }
-    void bearControls(Mat rgba,Mat gray,FeedbackVision.Assets assets,boolean card,BearFlow.Frame f){
-        if(card)TrapCardVision.card(rgba,gray,templates,assets,f);
-        else TrapCardVision.dialog(rgba,gray,templates,f);
+    boolean bearControls(Mat rgba,Mat gray,FeedbackVision.Assets assets,boolean card,BearFlow.Frame f){
+        if(card)return TrapCardVision.card(rgba,gray,templates,assets,f);
+        TrapCardVision.dialog(rgba,gray,templates,f);
+        return true;
     }
     static java.util.List<org.opencv.core.Rect> orangeButtons(Mat rgba){
         return buttonSurfaces(rgba,false);

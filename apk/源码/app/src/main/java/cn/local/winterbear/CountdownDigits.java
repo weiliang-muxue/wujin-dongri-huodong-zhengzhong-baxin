@@ -66,12 +66,33 @@ final class CountdownDigits {
         return confirmed?value:-1;
     }
     int readSmall(byte[] gray,int width,int height){
+        return readSmall(gray,width,height,false);
+    }
+    int readMarchClock(byte[] gray,int width,int height){
+        return readSmall(gray,width,height,true);
+    }
+    private int readSmall(byte[] gray,int width,int height,boolean anchored){
         int value=-1;
         for(int threshold:new int[]{150,170,190,210}){
             int candidate=read(gray,width,height,true,threshold);
             if(candidate>=0){if(value>=0&&value!=candidate)return -1;value=candidate;}
         }
-        return value;
+        if(value>=0||!anchored)return value;
+        // A compressed map clock may separate only between the coarse
+        // thresholds. Only try the original row crop, never the whole strip
+        // or each resized variant. Keep the same glyph and separator checks.
+        boolean confirmed=false;
+        for(int mid:new int[]{180,176,184,160,200}){
+            int center=read(gray,width,height,true,mid);
+            if(center<0)continue;
+            if(value>=0&&value!=center)return -1;
+            value=center;
+            int low=read(gray,width,height,true,mid-2);
+            int high=read(gray,width,height,true,mid+2);
+            if((low>=0&&low!=center)||(high>=0&&high!=center))return -1;
+            if(low==center&&high==center)confirmed=true;
+        }
+        return confirmed?value:-1;
     }
     private int read(byte[] gray,int width,int height,boolean smallFont,int threshold){
         if(width<70||height<16||gray.length!=width*height)return -1;
