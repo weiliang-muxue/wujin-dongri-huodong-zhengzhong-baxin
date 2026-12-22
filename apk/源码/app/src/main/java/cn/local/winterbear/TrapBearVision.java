@@ -12,7 +12,7 @@ import org.opencv.core.Rect;
 import org.opencv.core.Size;
 import org.opencv.imgproc.Imgproc;
 
-/** A moving bear and the front of its enclosure must agree on position and zoom. */
+/** Confirm an enclosure by its bear or its own visible activity and clock labels. */
 final class TrapBearVision implements AutoCloseable {
     // The descriptors contain 0..15 contrast bins. Offsets are relative to the
     // enclosure in the same frame, never to a screen edge or a previous tap.
@@ -36,6 +36,9 @@ final class TrapBearVision implements AutoCloseable {
     }
 
     private final Feature[] patterns=new Feature[5];
+    // The 540-wide map retains the Chinese strokes that disappear at 270.
+    // In order: 狩猎陷阱, 剩余时间, hour prefix. No player or alliance text.
+    private final Feature[] labels=new Feature[3];
     private static final int[] WIDTHS={28,31,34,37,40,43,46,50,54,58,63,68,74,80};
     private final Mat field=new Mat(),coarse=new Mat(),scaled=new Mat();
     private final Mat edges=new Mat(),blurred=new Mat();
@@ -48,8 +51,11 @@ final class TrapBearVision implements AutoCloseable {
     }
 
     TrapBearVision(FeedbackVision.Assets assets){
-        try(DataInputStream in=new DataInputStream(assets.open("reference/trap_features.bin"))){
+        try(DataInputStream in=new DataInputStream(assets.open("reference/trap_features.bin"));
+            DataInputStream signs=new DataInputStream(assets.open("reference/trap_labels.bin"))){
             if(in.readInt()!=0x54423105)throw new IOException("bad trap descriptors");
+            if(signs.readInt()!=0x544c3103)throw new IOException("bad trap label descriptors");
+            for(int i=0;i<labels.length;i++)labels[i]=new Feature(signs);
             for(int i=0;i<patterns.length;i++)patterns[i]=new Feature(in);
             for(int i=0;i<WIDTHS.length;i++){
                 patterns[0].resize(fences[i]=new Mat(),WIDTHS[i]/(double)patterns[0].contrast.cols());
@@ -75,6 +81,54 @@ final class TrapBearVision implements AutoCloseable {
             if(!hits.isEmpty())best=Math.max(best,hits.get(0).confidence);
         }
         return best;
+    }
+
+    // The bear can turn away or disappear behind an attack while its fence,
+    // name and countdown remain visible. Every cue must come from this frame.
+    // A single label, generic countdown or strong fence cannot qualify.
+    private double activityScore(Mat gray,Mat fenceTemplate,Match fence,double zoom){
+        if(fence.confidence<.60)return 0;
+        double scale=Math.abs(zoom-1)<.12?1:zoom;
+        double score=1,shiftX=0,shiftY=0;
+        for(int i=0;i<labels.length;i++){
+            Feature label=labels[i];
+            Mat glyphs=label.contrast;
+            if(scale!=1){label.resize(scaled,scale);glyphs=scaled;}
+            double x=2*fence.x+label.dx*scale,y=2*fence.y+label.dy*scale;
+            // The variable-width digits can move the time line horizontally.
+            int dx=i==1?10:4,dy=i==0?6:4;
+            if(i==2)x+=shiftX;
+            if(i>0)y+=shiftY;
+            Rect area=new Rect((int)Math.round(x-glyphs.cols()*.5)-dx,
+                    (int)Math.round(y-glyphs.rows()*.5)-dy,glyphs.cols()+2*dx,glyphs.rows()+2*dy);
+            List<Match> hits=VisualLocator.find(gray,glyphs,area,i==2?.80:.71,1,false);
+            if(hits.isEmpty())return 0;
+            Match hit=hits.get(0);
+            if(i==0)shiftY=hit.y-y;
+            if(i==1)shiftX=hit.x-x;
+            if(i>0&&Math.abs(hit.y-y)>2)return 0;
+            if(i==2&&Math.abs(hit.x-x)>2)return 0;
+            score=Math.min(score,hit.confidence);
+        }
+        if(fence.confidence<.68&&(score<.80||!hasGatepost(fenceTemplate,fence)))return 0;
+        return score;
+    }
+
+    // When a marching column hides one gatepost, require the other post
+    // exactly where the full enclosure match places it, plus all three labels.
+    private boolean hasGatepost(Mat fenceTemplate,Match fence){
+        int width=fenceTemplate.cols(),height=fenceTemplate.rows();
+        int span=width/3;
+        int x=(int)Math.round(fence.x-width*.5),y=(int)Math.round(fence.y-height*.5);
+        for(int side=0;side<2;side++){
+            int start=side==0?0:width-span;
+            Mat post=fenceTemplate.colRange(start,start+span);
+            try{
+                Rect area=new Rect(x+start,y,span,height);
+                if(!VisualLocator.find(field,post,area,.83,1,false).isEmpty())return true;
+            }finally{post.release();}
+        }
+        return false;
     }
 
     void locate(Mat mapGray,BearFlow.Frame frame){
@@ -107,12 +161,18 @@ final class TrapBearVision implements AutoCloseable {
                 double x=fence.x,y=fence.y-54*zoom;
                 if(y<field.rows()*.10||y>field.rows()*.86)continue;
                 double body=bodyScore(fence,zoom);
-                if(body<.56||body+fence.confidence<1.31)continue;
+                boolean byLabel=body<.56||body+fence.confidence<1.31;
+                if(byLabel){
+                    body=activityScore(mapGray,fenceTemplate,fence,zoom);
+                    if(body==0)continue;
+                }
                 if(best>0&&Math.hypot(bx-x,by-y)>19*Math.max(zoom,scale)){
                     frame.bearAmbiguous=true;
+                    frame.trapByLabel=false;
                     return;
                 }
                 if(body+fence.confidence>best){
+                    frame.trapByLabel=byLabel;
                     best=body+fence.confidence;bx=x;by=y;scale=zoom;
                 }
             }
@@ -128,5 +188,6 @@ final class TrapBearVision implements AutoCloseable {
         for(Mat fence:fences)if(fence!=null)fence.release();
         for(Mat seed:seeds)if(seed!=null)seed.release();
         for(Feature pattern:patterns)if(pattern!=null)pattern.contrast.release();
+        for(Feature label:labels)if(label!=null)label.contrast.release();
     }
 }

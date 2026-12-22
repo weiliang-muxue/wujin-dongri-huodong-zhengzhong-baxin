@@ -304,6 +304,8 @@ final class Matcher implements AutoCloseable {
         boolean dismissing=phase==MarchFlow.Phase.DISMISS_OVERFLOW||phase==MarchFlow.Phase.DISMISS_LATE;
         boolean watchingDialog=!mapOnly&&(choosingTeam||dismissing
                 ||phase==MarchFlow.Phase.VERIFY||phase==MarchFlow.Phase.RALLY_VERIFY);
+        boolean openingFormation=phase==MarchFlow.Phase.RALLY_FORMATION
+                &&openingPage==phase&&transitionChecks>0&&automaticLayout();
         if(watchingDialog){
             // The dimmed page may match its header or hide every other
             // landmark. Resolve a verified rejection before searching it.
@@ -354,6 +356,16 @@ final class Matcher implements AutoCloseable {
                     }
                     if(!readFlags)formation=localFormation();
                 }
+                // The dialog can fade before the flags appear. A search for
+                // unrelated pages on this intermediate frame is slow and can
+                // never authorize a leader tap. Spend at most the two existing
+                // transition checks, then keep the full layout fallback.
+                if(openingFormation&&!f.formation&&formation==null){
+                    openingPage=phase;
+                    stage="等待集结编队加载";
+                    f.rallySwitchPending=true;
+                    return f;
+                }
             }
             if(formFirst&&formation==null&&!f.formation)header=nearConfigured("header");
             // The standalone client and the Mini Program put the same strip at
@@ -374,6 +386,9 @@ final class Matcher implements AutoCloseable {
         if(f.map&&((!mapOnly&&config.activeRally())||readingClocks||panel.singleRowWithoutHeading())){
             if(specialVision==null)specialVision=new SpecialMarchVision(config::openAsset);
             SpecialMarchVision.Heading special=specialVision.inspect(mapGray,!panel.drawer);
+            if(!mapOnly&&config.activeRally()&&special.visibility==SpecialMarchState.Visibility.ABSENT
+                    &&specialVision.headingCovered(mapGray,panel))
+                special=SpecialMarchVision.Heading.UNKNOWN;
             f.specialMarch=special.visibility;
             // Map connection, follow-only and parallel runs share the same
             // ordinary queue. Never send the special "1" to the x/N reader.

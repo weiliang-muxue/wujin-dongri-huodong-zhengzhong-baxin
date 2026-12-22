@@ -7,6 +7,89 @@ import static cn.local.winterbear.BearFlow.*;
 import static cn.local.winterbear.MarchFlowTest.*;
 
 public class RallyRouteTest {
+    private static MarchFlow lookingForTrap(int used){
+        MarchFlow m=proactive(true);
+        Frame clear=map(used);clear.worldMapChrome=true;
+        assertEquals(Kind.WAIT,m.next(clear,1000).kind);
+        assertEquals(Kind.WAIT,m.next(clear,1500).kind);
+        assertEquals(MarchFlow.Phase.RALLY_TARGET,m.phase);
+        return m;
+    }
+    @Test public void attackHidingSecondReadingNeedsAFreshPairBeforeTapping(){
+        MarchFlow m=lookingForTrap(6);
+        Frame target=bearAt(6,536,1406);target.trapByLabel=true;
+        assertEquals(Kind.WAIT,m.next(target,3000).kind);
+        assertEquals(Kind.WAIT,m.next(map(6),3600).kind);
+        assertEquals(MarchFlow.Phase.RALLY_TARGET,m.phase);
+        assertEquals(Kind.WAIT,m.next(target,3960).kind);
+        target.bearX+=2;
+        Decision d=m.next(target,4370);
+        assertEquals(Kind.NAVIGATE,d.kind);
+        assertEquals(538,d.x);assertEquals(1406,d.y);
+    }
+    @Test public void coveredSpecialHeadingBreaksPairAndCannotAuthorizeTap(){
+        MarchFlow m=lookingForTrap(6);
+        Frame target=proactiveTarget();
+        assertEquals(Kind.WAIT,m.next(target,1950).kind);
+        target.specialMarch=SpecialMarchState.Visibility.UNKNOWN;
+        assertEquals(Kind.WAIT,m.next(target,2350).kind);
+        assertFalse(m.pending());
+        target.specialMarch=SpecialMarchState.Visibility.ABSENT;
+        assertEquals(Kind.WAIT,m.next(target,2700).kind);
+        assertEquals(Kind.NAVIGATE,m.next(target,3100).kind);
+    }
+    @Test public void missingBearCannotHoldFollowersOrTapTheLastPosition(){
+        MarchFlow m=lookingForTrap(2);
+        assertEquals(Kind.WAIT,m.next(bearAt(2,536,1406),3000).kind);
+        assertEquals(Kind.WAIT,m.next(map(2),3600).kind);
+        assertEquals(Kind.WAIT,m.next(map(2),4400).kind);
+        assertEquals(MarchFlow.Phase.MAP,m.phase);
+        Frame target=bearAt(2,536,1406);target.mapBearProbe=true;
+        assertEquals(Kind.WAIT,m.next(target,4800).kind);
+        Decision d=m.next(target,5450);
+        assertEquals(Kind.NAVIGATE,d.kind);
+        assertEquals(target.shortcutX,d.x);
+        assertEquals(MarchFlow.Phase.ENTER_LIST,m.phase);
+    }
+    @Test public void fullOrdinaryMarchesCanRetryOnlyOnFreshConfirmedTarget(){
+        MarchFlow m=lookingForTrap(6);
+        assertEquals(Kind.WAIT,m.next(map(6),3600).kind);
+        assertEquals(MarchFlow.Phase.MAP,m.phase);
+        Frame target=proactiveTarget();target.mapBearProbe=true;
+        assertEquals(Kind.WAIT,m.next(target,4100).kind);
+        Decision d=m.next(target,4650);
+        assertEquals(Kind.NAVIGATE,d.kind);
+        assertEquals(target.bearX,d.x);
+        assertEquals(target.bearY,d.y);
+    }
+    @Test public void newPositionAfterLongPanNeedsTwoNewMapsWhenFollowersAreFull(){
+        MarchFlow m=lookingForTrap(6);
+        assertEquals(Kind.WAIT,m.next(bearAt(6,628,1582),2200).kind);
+        assertEquals(Kind.WAIT,m.next(bearAt(6,620,1506),3200).kind);
+        assertEquals(Kind.WAIT,m.next(bearAt(6,612,1422),5100).kind);
+        assertEquals(MarchFlow.Phase.MAP,m.phase);
+        Frame stopped=bearAt(6,608,1418);stopped.mapBearProbe=true;
+        assertEquals(Kind.WAIT,m.next(stopped,6000).kind);
+        Decision d=m.next(stopped,6900);
+        assertEquals(Kind.NAVIGATE,d.kind);
+        assertEquals(608,d.x);assertEquals(1418,d.y);
+    }
+    @Test public void visibleTrapNeverShortensRejectedLaunchCooldown(){
+        for(Frame warning:new Frame[]{overflow(),late()}){
+            MarchFlow m=proactive(true);openRallyDialog(m,2);
+            assertEquals(Kind.NAVIGATE,m.next(rallyDialog(),3600).kind);m.complete(true,3700);
+            assertEquals(Kind.PRESET,m.next(deploy(1),4600).kind);m.complete(true,4700);
+            assertEquals(Kind.DEPLOY,m.next(deploy(1),5600).kind);m.complete(true,5700);
+            assertEquals(Kind.NAVIGATE,m.next(warning,6700).kind);m.complete(true,6800);
+            assertEquals(Kind.BACK,m.next(deploy(1),7800).kind);m.complete(true,7900);
+            Frame target=proactiveTarget();target.mapBearProbe=true;
+            for(long now:new long[]{8800,9500,10200,14900})
+                assertEquals(Kind.WAIT,m.next(target,now).kind);
+            assertEquals(0,m.submitted);assertFalse(m.pending());
+            assertEquals(Kind.WAIT,m.next(target,16100).kind);
+            assertEquals(Kind.NAVIGATE,m.next(target,16700).kind);
+        }
+    }
     @Test public void activePreviewReportsBearAndNeverTouchesGame(){
         for(boolean together:new boolean[]{false,true}){
             MarchFlow m=proactive(together);m.dry=true;

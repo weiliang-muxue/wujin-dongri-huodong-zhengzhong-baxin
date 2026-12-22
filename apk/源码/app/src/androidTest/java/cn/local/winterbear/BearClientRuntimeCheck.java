@@ -33,6 +33,9 @@ final class BearClientRuntimeCheck {
     static void run(Config config,File fixtures,Consumer<String> report){
         new BearClientRuntimeCheck(config,fixtures,report).replay();
     }
+    static void runOpening(Config config,File fixtures,Consumer<String> report){
+        new BearClientRuntimeCheck(config,fixtures,report).opening();
+    }
     private static void check(boolean valid,String message){
         if(!valid)throw new AssertionError(message);
     }
@@ -75,12 +78,103 @@ final class BearClientRuntimeCheck {
         }finally{b.recycle();}
     }
     private Frame step(Matcher m,String time,Kind expected){
-        Frame f=read(m,time,flow.phase,Matcher.scanFor(flow,now+1100),false);
-        now+=1100;
+        return step(m,time,expected,1100);
+    }
+    private Frame step(Matcher m,String time,Kind expected,int elapsed){
+        now+=elapsed;
+        Frame f=read(m,time,flow.phase,Matcher.scanFor(flow,now),false);
         Decision d=flow.next(f,now);
         check(d.kind==expected&&flow.running,time+" expected "+expected+" got "+d.kind+" "+d.message);
         if(flow.pending())flow.complete(true,now+70);
         return f;
+    }
+    // The first attempts in the recording never opened the target. Use later
+    // successful card / dialog / formation frames to check the rest of the route.
+    private void opening(){
+        for(boolean mini:new boolean[]{false,true})try(Matcher m=start(true,1)){
+            String[] times=mini?new String[]{"726.5","727","727.5","728","728.5","729"}
+                    :new String[]{"1","1.5","2","2.5","3","3.5"};
+            for(int i=0;i<times.length;i++){
+                boolean last=i==times.length-1;
+                Frame f=step(m,times[i],last?Kind.NAVIGATE:Kind.WAIT,i==0?0:500);
+                if(last)check(flow.phase==Phase.RALLY_CARD&&f.trapByLabel
+                        &&Math.abs(f.bearX-(mini?628:536))<12&&Math.abs(f.bearY-(mini?1582:1406))<12,
+                        "Missed stable trap at "+times[i]);
+            }
+            step(m,mini?"743":"379",Kind.JOIN);
+            step(m,mini?"744":"379.5",Kind.NAVIGATE);
+            Frame transition=step(m,mini?"744.6":"379.8",Kind.WAIT,400);
+            check(transition.rallySwitchPending&&!flow.pending(),"Scanned an incomplete formation");
+            step(m,mini?"745":"380",Kind.PRESET,400);
+            Frame selected=step(m,mini?"748.5":"381",Kind.DEPLOY);
+            check(selected.activePreset==0,"Leader flag was not confirmed");
+            Frame receipt=step(m,mini?"749.5":"381.5",Kind.WAIT);
+            check(receipt.specialMarch==SpecialMarchState.Visibility.PRESENT&&flow.submitted==1
+                    &&!flow.enabled[0],"Lost leader reservation");
+        }
+        try(Matcher m=start(true,1)){
+            check(step(m,"21",Kind.WAIT).marchUsed==6,"Ordinary count lost");
+            step(m,"21.5",Kind.NAVIGATE,500);
+            check(flow.phase==Phase.RALLY_CARD,"Full ordinary count blocked leader");
+        }
+        try(Matcher m=start(true,1)){
+            // The second pan outlasts one search. Both ordinary checks are
+            // full, so a newly stable target can be verified at its new position.
+            for(String time:new String[]{"727","727.9","728.8","729.7","730.6","731.5","732.4"})
+                step(m,time,Kind.WAIT,900);
+            Frame moved=step(m,"733.3",Kind.NAVIGATE,900);
+            check(flow.phase==Phase.RALLY_CARD&&Math.abs(moved.bearX-608)<12
+                    &&Math.abs(moved.bearY-1418)<12,"Stale trap coordinates after pan");
+        }
+        try(Matcher m=start(false,3)){
+            m.recoverToMap(false);
+            Frame rejection=read(m,"783.5",Phase.VERIFY,Matcher.Scan.NO_ENTRY,false);
+            check(rejection.troopOverflow&&rejection.dialogOkX>0&&!rejection.rallyTooLate,"Missed troop cap");
+            Frame retried=read(m,"786.5",Phase.SEND,Matcher.Scan.NO_ENTRY,false);
+            check(!retried.troopOverflow&&retried.activePreset==2,"Third team lost after troop cap");
+        }
+        try(Matcher m=start(true,1)){
+            m.recoverToMap(false);
+            Frame dialog=read(m,"1080",Phase.RALLY_DIALOG,Matcher.Scan.NO_ENTRY,false);
+            check(dialog.rallyStartX>0,"Missing launch dialog");
+            for(int i=0;i<3;i++){
+                Frame fading=read(m,"1080.8",Phase.RALLY_FORMATION,Matcher.Scan.NO_ENTRY,false);
+                check(fading.rallySwitchPending==(i<2)&&!fading.deploy,"Unbounded transition");
+            }
+            Frame loaded=read(m,"1081",Phase.RALLY_FORMATION,Matcher.Scan.NO_ENTRY,false);
+            check(loaded.formation&&loaded.deploy&&loaded.savedPreset[0],"Did not recover after transition");
+        }
+        try(Matcher m=start(true,1)){
+            m.recoverToMap(false);
+            for(String time:new String[]{"0","5.3","6","33.5","37.5","379","381.5","749.5"}){
+                Frame f=read(m,time,Phase.MAP,Matcher.Scan.NO_ENTRY,false);
+                check(f.bearSize==0,"Covered or occupied target "+time);
+            }
+            String[] obscured={"265.5","266","570","846.5"};
+            int[] used={4,3,4,4};
+            for(int i=0;i<obscured.length;i++){
+                Frame f=read(m,obscured[i],Phase.MAP,Matcher.Scan.NO_ENTRY,false);
+                check(f.marchUsed==used[i]&&f.specialMarch==SpecialMarchState.Visibility.UNKNOWN
+                        &&!f.mapBearProbe,"Banner changed queue evidence "+obscured[i]);
+            }
+            Frame clear=read(m,"1076",Phase.MAP,Matcher.Scan.NO_ENTRY,false);
+            check(clear.marchUsed==6&&clear.specialMarch==SpecialMarchState.Visibility.ABSENT,
+                    "Distant banner blocked a real return");
+            check(read(m,"3",Phase.RALLY_TARGET,Matcher.Scan.NO_ENTRY,false).trapByLabel,"Missing positive control");
+            check(read(m,"4.7",Phase.RALLY_TARGET,Matcher.Scan.NO_ENTRY,false).trapByLabel,"Right gatepost missed");
+            // Individually hide the name, time caption, digits or fence.
+            for(int[] box:new int[][]{{504,1528,645,1566},{400,1476,522,1518},
+                    {539,1478,593,1516},{430,1570,650,1675}}){
+                BitmapFactory.Options options=new BitmapFactory.Options();options.inMutable=true;
+                Bitmap b=BitmapFactory.decodeFile(new File(fixtures,"f3.png").getAbsolutePath(),options);
+                try{
+                    new Canvas(b).drawRect(box[0],box[1],box[2],box[3],mask);
+                    m.frame(b);
+                    Frame f=m.observe(Phase.RALLY_TARGET,null,-1,Matcher.Scan.NO_ENTRY);
+                    check(f.map&&f.bearSize==0,"Accepted incomplete trap at "+box[0]);
+                }finally{b.recycle();}
+            }
+        }
     }
     private void replay(){
         // Special is independent of ordinary x/N, including the connection check.

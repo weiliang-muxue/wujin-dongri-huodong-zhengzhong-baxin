@@ -9,8 +9,8 @@ android {
         minSdk 30
         targetSdk 35
         // Increment both for each release. Only versionName is shown to users.
-        versionCode 246
-        versionName '2.1.32'
+        versionCode 247
+        versionName '2.1.33'
         // A build made without the previous signing key can coexist with the original.
         if (project.hasProperty('parallelInstall')) {
             applicationIdSuffix '.parallel'

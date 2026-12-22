@@ -31,7 +31,7 @@ public final class BearFlow {
         /** Ordinary march capacity read from the same x/N counter (2/5 → 5). */
         public int marchCapacity=MarchCount.DEFAULT_CAPACITY;
         public int bearX,bearY,bearSize;
-        public boolean bearAmbiguous, mapBearProbe;
+        public boolean bearAmbiguous, mapBearProbe, trapByLabel;
         public int screenWidth,screenHeight;
         public boolean trapCard, rallySwitchPending;
         public int rallyButtonX,rallyButtonY,rallyStartX,rallyStartY;

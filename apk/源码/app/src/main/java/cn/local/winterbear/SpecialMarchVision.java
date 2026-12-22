@@ -2,6 +2,7 @@ package cn.local.winterbear;
 
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import cn.local.automation.VisualAnchor;
 import cn.local.automation.VisualLocator;
 import java.io.InputStream;
 import java.util.ArrayList;
@@ -17,6 +18,7 @@ import org.opencv.imgproc.Imgproc;
 final class SpecialMarchVision implements AutoCloseable {
     private final Mat heading=new Mat();
     private final List<Mat> softHeadings=new ArrayList<>();
+    private byte[] bannerPixels=new byte[0];
     SpecialMarchVision(FeedbackVision.Assets assets){
         Mat rgba=new Mat();Bitmap bitmap=null;
         try(InputStream in=assets.open("reference/special_header.png")){
@@ -69,6 +71,43 @@ final class SpecialMarchVision implements AutoCloseable {
     }
     SpecialMarchState.Visibility read(Mat normalizedGray,boolean unobstructedMap){
         return inspect(normalizedGray,unobstructedMap).visibility;
+    }
+
+    // A return notification can hide both characters of 特殊. A pair of pale
+    // rules enclosing a darker full-width strip invalidates only the absence
+    // reading. It neither changes ordinary x/N nor proves a return.
+    boolean headingCovered(Mat gray,MarchPanel panel){
+        int width=gray.cols(),height=gray.rows();
+        double low=0,high=height;
+        if(panel.hasCount()&&panel.anchor!=null){
+            double scale=VisualAnchor.scale(panel.anchor);
+            double center=panel.anchor.y+(42+46*panel.used)*scale;
+            low=center-32*scale;
+            high=center+32*scale;
+        }
+        int top=Math.max(height/5,(int)Math.floor(low)-65);
+        int bottom=Math.min(height*2/3,(int)Math.ceil(high)+65);
+        int rows=bottom-top;
+        if(rows<32)return false;
+        if(bannerPixels.length<rows*width)bannerPixels=new byte[rows*width];
+        byte[] pixels=bannerPixels;
+        gray.get(top,0,pixels);
+        int lastTop=-100,step=Math.max(1,width/40);
+        for(int y=4;y<rows-4;y++){
+            int above=0,below=0,count=0;
+            // Include both sides of the map. Local panel dividers do not span it.
+            for(int x=width/80;x<width;x+=step){
+                int i=y*width+x,v=pixels[i]&255;
+                count++;
+                if(v-(pixels[i-4*width]&255)>44)above++;
+                if(v-(pixels[i+4*width]&255)>44)below++;
+            }
+            // The strip must actually cross the possible title location.
+            if(above*4>=count*3&&y-lastTop>=30&&y-lastTop<=60
+                    &&top+lastTop<=high&&top+y>=low)return true;
+            if(below*4>=count*3)lastTop=y;
+        }
+        return false;
     }
     Heading inspect(Mat normalizedGray,boolean unobstructedMap){
         if(!unobstructedMap)return Heading.UNKNOWN;

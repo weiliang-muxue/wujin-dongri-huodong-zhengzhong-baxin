@@ -2,17 +2,21 @@
 
 JDK 17、Gradle 8.9、Android SDK 35 extension 15、Build Tools 35.0.0。设置 JAVA_HOME 与 ANDROID_HOME，或在不提交的 local.properties 中配置 sdk.dir。
 
-### 2.1.32 主动出征和跟车
+### 2.1.33 主动出征和跟车
 
 用 `gradlew.bat -PparallelInstall :app:testEngine :app:assembleRelease :app:lintRelease` 构建共存版。包名为 `cn.local.winterbear.parallel`，入口和无障碍服务均带版本号。省略 `-PparallelInstall` 会使用原包名 `cn.local.winterbear`。本工程默认用本机 Android 调试证书签署 release 构建，原包覆盖安装需要同一签名密钥。
 
-检查 `app/build/outputs/apk/release/app-release.apk`，使用 `python tools/verify_android_package.py app/build/outputs/apk/release/app-release.apk --version 2.1.32`。另用 Android Build Tools 的 `apksigner verify --print-certs` 与 `zipalign -c -P 16 -v 4` 校验签名和对齐。核对版本号和共存版签名后，复制到上一级，命名为 `无尽冬日助手-2.1.32.apk`。
+检查 `app/build/outputs/apk/release/app-release.apk`，使用 `python tools/verify_android_package.py app/build/outputs/apk/release/app-release.apk --version 2.1.33`。另用 Android Build Tools 的 `apksigner verify --print-certs` 与 `zipalign -c -P 16 -v 4` 校验签名和对齐。核对版本号和共存版签名后，复制到上一级，命名为 `无尽冬日助手-2.1.33.apk`。
 
-每次发布依次递增补丁版本号，例如 2.1.31 → 2.1.32 → 2.1.33。同步递增 Android 内部的 `versionCode` 以支持覆盖安装。首页版本、桌面名称和 APK 文件名只使用 `versionName` 标识版本。
+每次发布依次递增补丁版本号，例如 2.1.32 → 2.1.33 → 2.1.34。同步递增 Android 内部的 `versionCode` 以支持覆盖安装。首页版本、桌面名称和 APK 文件名只使用 `versionName` 标识版本。
+
+2.1.33 在白熊姿态无法确认时，按同一位置的围栏、陷阱名称和倒计时交叉识别。短时遮挡会清除上一帧坐标，连续两张新图位置稳定后才能点击。主动发起进入编队页的前两次检查会先排查拒绝弹窗和队旗。队旗还未加载时先取新图，随后保留完整页面搜索。
 
 2.1.32 将普通行军与特殊行军分开。勾选主动时才保留发起队。普通队只按本次地图的空位证据跟车，特殊队计时不会参与普通队倒计时。返回地图的第一张清晰图片可计入两次核对，只有第二张图能提供点击位置。编队阶段按队旗高度调整悬浮窗，同时避开截图遮罩的边缘。
 
 可用 `-PparallelInstall -PemulatorTest :app:assembleDebug :app:assembleDebugAndroidTest` 编译模拟器回放。准备本地私有测试帧后运行 `adb shell am instrument -w -e bearClients true cn.local.winterbear.parallel.test/cn.local.winterbear.RuntimeRegression`。测试读取应用私有目录 `files/runtime-regression/clients/` 的 1080×2400 PNG，命名规则和时间点见 `BearClientRuntimeCheck.java`。该测试只模拟决策，没有游戏输入。录屏和测试帧均不随源码或应用分发。
+
+使用同一个测试入口，将参数改为 `-e bearOpening true` 可回放两端首次发起、地图拖动、弹窗过渡、回城横幅和兵满。原始帧放在 `files/runtime-regression/opening/`，例如 `f3_5.png` 对应 3.5 秒。开场按录屏间隔回放，后续页面来自同端较晚的成功发起，只验证决策顺序。
 
 选好跟车编队后，用 `TravelTimeVision` 读取当前出征按钮上方的时钟。读数须包含六个数字和两个分隔符，至少两次识别结果一致。剩余时间须达到 10 秒和本队行军时间加 2 秒两者中的较大值。触控发送前按单调时钟再次核对。对主动发起集结的编队不套用跟车倒计时。
 

@@ -14,6 +14,10 @@ def verify(apk: Path, version: str) -> dict:
         dex = [archive.read(name) for name in archive.namelist() if name.endswith('.dex')]
         resources = archive.read('resources.arsc')
         names=archive.namelist()
+        if tuple(map(int,version.split('.'))) >= (2,1,33):
+            signs=archive.read('assets/reference/trap_labels.bin')
+            if signs[:4]!=b'TL1\x03' or len(signs)!=1792:
+                raise ValueError('Missing or damaged map activity text descriptors')
         if tuple(map(int,version.split('.'))) >= (2,1,31):
             for marker in ('主动出征', '打开游戏并开始', '等待已连接的游戏', '本页暂无可跟车队伍'):
                 if not any(marker.encode('utf-8') in blob for blob in dex):

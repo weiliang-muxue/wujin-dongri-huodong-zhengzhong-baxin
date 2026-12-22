@@ -22,6 +22,8 @@ final class MarchFlow {
     private boolean rallyPresetChosen;
     private final SpecialMarchState specialMarch=new SpecialMarchState();
     private long nextSearchAt,bearAt=-1,openedAt=-1,clearMapAt=-1;
+    private long targetGraceUntil=-1;
+    private boolean retryOnSight;
     private int bearX,bearY,bearSize;
     Phase phase=Phase.MAP;
     private Phase afterAction;
@@ -69,6 +71,7 @@ final class MarchFlow {
         clearEntryAttempts();firstBlockedList=-1;
         specialMarch.reset();
         clearMapAt=bearAt=openedAt=-1;nextSearchAt=0;
+        targetGraceUntil=-1;retryOnSight=false;
         seenMap=false;session=true;running=true;pending=null;phase=Phase.MAP;phaseSince=now;waitUntil=now;lastScroll=now;
         singleDispatched=singleObserved=false;bearMarch=null;baselineUsed=-1;clearClock();knownCapacity=MarchCount.DEFAULT_CAPACITY;
         deadline=now+Math.max(1,Math.min(30,maxMinutes))*60_000L;
@@ -78,6 +81,7 @@ final class MarchFlow {
     /** Proactive rally only, from the bear visible on the map. */
     void startRally(long now,int team){
         leaderDialog=false;nextSearchAt=0;
+        targetGraceUntil=bearAt=-1;retryOnSight=false;
         session=true;running=true;pending=null;activeRally=true;parallel=false;
         rallyTeam=team;rallyPresetChosen=false;confirmation.reset();
         phase=Phase.RALLY_TARGET;phaseSince=now;waitUntil=now;unknownSince=-1;
@@ -138,7 +142,7 @@ final class MarchFlow {
     void resume(long now){
         if(!canResume(now))return;
         rateLimitRetries=0;
-        clearMapAt=bearAt=openedAt=-1;
+        clearMapAt=bearAt=openedAt=targetGraceUntil=-1;
         running=true;pending=null;waitUntil=now;phaseSince=now;lastNav=-1;
         firstBlockedList=-1;
         // Paused time is not continuous evidence of absence or failed dispatch.
@@ -298,7 +302,7 @@ final class MarchFlow {
     Decision waitForFreshFrame(long now){
         firstBlockedList=-1;
         specialMarch.uncertain();
-        clearMapAt=bearAt=-1;
+        clearMapAt=bearAt=targetGraceUntil=-1;
         // A slow capture supplies no evidence about navigation, missing markers or dialogs.
         // Keep actual event, rally and capacity deadlines and any submitted dispatch.
         phaseSince=returnSince=now;
@@ -306,11 +310,15 @@ final class MarchFlow {
         return waitFor("画面已过期，自动重新截图");
     }
     private Decision retryTarget(long now,String reason){
-        bearAt=openedAt=-1;unknownSince=-1;
+        return retryTarget(now,reason,false);
+    }
+    private Decision retryTarget(long now,String reason,boolean retryWhenVisible){
+        bearAt=openedAt=targetGraceUntil=-1;unknownSince=-1;
         if(parallel){
             nextSearchAt=now+8000;
+            retryOnSight=retryWhenVisible;
             phase=Phase.MAP;phaseSince=now;resetEvidence();clearClock();
-            return waitFor(reason+" · 先跟车，稍后再找");
+            return waitFor(reason+" · 检查跟车空位");
         }
         phase=Phase.RALLY_TARGET;phaseSince=now;
         return new Decision(Kind.WAIT,0,0,reason+" · 请让白熊和围栏露出",1000);
@@ -319,12 +327,18 @@ final class MarchFlow {
     private Decision checkLeader(Frame f,long now){
         // If the bar flickers, give the followers a turn instead of repeatedly
         // interrupting their second reading with an inconclusive leader check.
-        if(clearMapAt>=0&&f.map&&f.specialMarch==SpecialMarchState.Visibility.UNKNOWN)
+        if(clearMapAt>=0&&f.map&&f.specialMarch==SpecialMarchState.Visibility.UNKNOWN){
             nextSearchAt=now+2000;
+            retryOnSight=false;
+        }
+        // A lost or moving target may start a fresh pair if no follower can
+        // leave. Never shorten a rejected dispatch's cooldown.
+        boolean visibleAgain=retryOnSight&&f.mapBearProbe&&hasTrap(f)
+                &&MarchCount.valid(f.marchUsed,f.marchCapacity)&&f.marchUsed==f.marchCapacity;
         if(phase!=Phase.MAP||!f.map||f.troopOverflow||f.rallyTooLate
                 ||f.specialMarch!=SpecialMarchState.Visibility.ABSENT
                 ||rallyTeam<1||rallyTeam>PresetOrder.COUNT
-                ||now<nextSearchAt||remainingMillis(now)<12000){
+                ||(now<nextSearchAt&&!visibleAgain)||remainingMillis(now)<12000){
             clearMapAt=-1;
             return null;
         }
@@ -335,6 +349,8 @@ final class MarchFlow {
             clearMapAt=-1;
             return null;
         }
+        nextSearchAt=0;
+        retryOnSight=false;
         resetEvidence();clearClock();unknownSince=-1;
         if(clearMapAt<0||capturedAt<clearMapAt||capturedAt-clearMapAt>6000){
             clearMapAt=capturedAt;bearAt=-1;
@@ -365,9 +381,13 @@ final class MarchFlow {
         if(!hasTrap(f)){
             bearAt=-1;
             String reason=f.bearAmbiguous?"发现多个目标":"未看清白熊";
-            if(now-phaseSince>=1800)return retryTarget(now,reason);
+            // An attack may briefly mask the second reading. Allow a new
+            // pair, but never keep coordinates from before a missing frame.
+            if(now-phaseSince>=1800&&(f.bearAmbiguous||now>=targetGraceUntil))
+                return retryTarget(now,reason,!f.bearAmbiguous);
             return new Decision(Kind.WAIT,0,0,reason+" · 正在重新识别",350);
         }
+        targetGraceUntil=Math.min(phaseSince+3500,capture+1350);
         // A moving map can put a different building under the previous position.
         // Require a second, recent capture; always tap the match on that capture.
         boolean same=bearAt>=0&&capture>=bearAt
@@ -378,10 +398,11 @@ final class MarchFlow {
             // A slow first inference can exhaust a pair even on a stationary
             // map. Discard it and allow a bounded new pair before yielding.
             if(same&&now-phaseSince>=6000)return retryTarget(now,"两次截图间隔过长");
-            if(!same&&now-phaseSince>=3500)return retryTarget(now,"白熊位置还在变化");
+            if(!same&&now-phaseSince>=3500)return retryTarget(now,"白熊位置还在变化",true);
         }
-        if(capture-bearAt<200)return new Decision(Kind.WAIT,0,0,"已找到白熊 · 确认地图停稳",nextReading(f,250));
-        bearAt=-1;
+        if(capture-bearAt<200)return new Decision(Kind.WAIT,0,0,
+                f.trapByLabel?"已认出狩猎陷阱 · 确认地图停稳":"已找到白熊 · 确认地图停稳",nextReading(f,250));
+        bearAt=targetGraceUntil=-1;
         return act(Kind.NAVIGATE,f.bearX,f.bearY,Phase.RALLY_CARD,"打开白熊所在的狩猎陷阱");
     }
     private Decision rallyStep(Frame f,long now){
@@ -395,7 +416,13 @@ final class MarchFlow {
             if(nextSearchAt>0){phaseSince=now;nextSearchAt=0;}
             unknownSince=-1;
             if(!specialMarch.available()||f.specialMarch!=SpecialMarchState.Visibility.ABSENT){
-                bearAt=-1;phaseSince=now;unknownSince=-1;
+                bearAt=targetGraceUntil=-1;
+                // A return banner can obscure the special row for one capture.
+                // Recheck briefly without carrying the previous tap location.
+                if(parallel&&f.specialMarch==SpecialMarchState.Visibility.UNKNOWN
+                        &&!specialMarch.occupied()&&now-phaseSince<1800)
+                    return new Decision(Kind.WAIT,0,0,"正在确认特殊队列状态",300);
+                phaseSince=now;unknownSince=-1;
                 if(parallel)return retryTarget(now,"特殊队列暂无空位");
                 return waitFor(specialMarch.occupied()?"主动队伍仍在外 · 等待特殊队列回城":"正在确认特殊队列状态");
             }
@@ -797,7 +824,7 @@ final class MarchFlow {
             return now-dialogSince>=8000?pause("未确认提示已关闭，请检查后继续"):waitFor("核对提示关闭后的页面");
         if(leaderDialog){
             specialMarch.reset();rallyPresetChosen=false;confirmation.reset();
-            leaderDialog=false;nextSearchAt=now+8000;returnToMap(now);
+            leaderDialog=false;nextSearchAt=now+8000;retryOnSight=false;returnToMap(now);
         }else if(f.map){phase=Phase.MAP;checkedAt=-1;remaining=0;resetEvidence();}
         else{
             if(late)avoidLastRow(now);
